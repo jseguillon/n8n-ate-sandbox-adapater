@@ -1,9 +1,0 @@
---- a/internal/runner/runtime/remote/config.go
-+++ b/internal/runner/runtime/remote/config.go
-@@ -92,5 +92,5 @@
- 		envvar.IntBetween("SANDBOX_RUNNER_DEFAULT_MEMORY_MB", &cfg.DefaultMemoryMB, 1, math.MaxInt64/mebibyte),
- 		envvar.IntBetween("SANDBOX_RUNNER_DEFAULT_CPU_PERCENT", &cfg.DefaultCPUPercent, 1, math.MaxInt32),
--		envvar.IntBetween("SANDBOX_RUNNER_DEFAULT_PIDS_MAX", &cfg.DefaultPidsMax, 1, math.MaxInt32),
-+		envvar.IntBetween("SANDBOX_RUNNER_DEFAULT_PIDS_MAX", &cfg.DefaultPidsMax, 0, math.MaxInt32),
- 	); err != nil {
- 		return Config{}, err
