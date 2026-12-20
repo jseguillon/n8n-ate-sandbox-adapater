@@ -22,8 +22,8 @@ type memoryControl struct {
 func (m *memoryControl) GetActorTemplate(context.Context, *ate.GetActorTemplateRequest, ...grpc.CallOption) (*ate.ActorTemplate, error) {
 	return m.template, nil
 }
-func (m *memoryControl) GetActor(context.Context, *ate.GetActorRequest, ...grpc.CallOption) (*ate.Actor, error) {
-	if m.actor == nil {
+func (m *memoryControl) GetActor(_ context.Context, request *ate.GetActorRequest, _ ...grpc.CallOption) (*ate.Actor, error) {
+	if m.actor == nil || m.actor.Metadata.Name != request.GetActor().GetName() {
 		return nil, status.Error(codes.NotFound, "absent")
 	}
 	return m.actor, nil
@@ -46,8 +46,8 @@ func (m *memoryControl) CreateActorEgressPolicy(_ context.Context, request *ate.
 	return m.policy, nil
 }
 func (m *memoryControl) ResumeActor(context.Context, *ate.ResumeActorRequest, ...grpc.CallOption) (*ate.ResumeActorResponse, error) {
-	if m.policy == nil || len(m.policy.GetRules()) != 0 {
-		return nil, status.Error(codes.FailedPrecondition, "missing offline policy")
+	if m.policy == nil {
+		return nil, status.Error(codes.FailedPrecondition, "missing policy")
 	}
 	m.actor.Status.State = ate.ActorState_ACTOR_STATE_RUNNING
 	return &ate.ResumeActorResponse{}, nil
@@ -75,7 +75,7 @@ func (m *memoryControl) DeleteActor(_ context.Context, request *ate.DeleteActorR
 	return before, nil
 }
 
-func TestOfflineWorkspaceLifecycle(t *testing.T) {
+func TestWorkspaceLifecycle(t *testing.T) {
 	ctx := t.Context()
 	digest := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	registry := "registry.example/n8n"
@@ -108,8 +108,9 @@ func TestOfflineWorkspaceLifecycle(t *testing.T) {
 	id := "f11d5c09-c059-4471-97b2-d8dc22c29861"
 	request := &pb.CreateSandboxRequest{SandboxId: id, Kind: pb.SandboxKind_SANDBOX_KIND_WORKSPACE, Egress: pb.Egress_EGRESS_PUBLIC,
 		Labels: map[string]string{"runner_id": "runner"}, Image: &pb.Image{Reference: registry, Digest: digest}, Resources: &pb.Resources{CpuPercent: 100, MemoryBytes: 536870912}}
+	request.BlockedCidrs = []string{"1.2.3.4/32"}
 	if _, err = adapter.CreateSandbox(ctx, request); status.Code(err) != codes.InvalidArgument || fake.creates != 0 {
-		t.Fatalf("public egress did not fail closed: %v", err)
+		t.Fatalf("unknown blocked CIDR accepted: %v", err)
 	}
 	request.Egress = pb.Egress_EGRESS_NONE
 	request.Resources.PidsLimit = 128
@@ -117,41 +118,66 @@ func TestOfflineWorkspaceLifecycle(t *testing.T) {
 		t.Fatal("accepted a custom PID limit")
 	}
 	request.Resources.PidsLimit = 256
-	adapter.ForceOfflineEgress = true
+	request.BlockedCidrs = []string{"10.0.0.0/8"}
 	request.Egress = pb.Egress_EGRESS_UNSPECIFIED
 	if _, err = adapter.CreateSandbox(ctx, request); status.Code(err) != codes.InvalidArgument || fake.creates != 0 {
 		t.Fatal("accepted unspecified egress")
 	}
-	request.Egress = pb.Egress_EGRESS_PUBLIC
-	for range 2 {
-		result, err := adapter.CreateSandbox(ctx, request)
-		if err != nil {
+	for _, mode := range []pb.Egress{pb.Egress_EGRESS_PUBLIC, pb.Egress_EGRESS_NONE} {
+		fake.creates = 0
+		fake.policy = nil
+		request.Egress = mode
+		for range 2 {
+			result, err := adapter.CreateSandbox(ctx, request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			actor := fake.actor.GetMetadata().GetName()
+			if result.GetDaemonEndpoint().GetHeaders()["ate-target-actor"] != "n8n/"+actor ||
+				len(result.GetDaemonEndpoint().GetHeaders()) != 1 {
+				t.Fatal("wrong actor route")
+			}
+		}
+		expected := 0
+		if mode == pb.Egress_EGRESS_PUBLIC {
+			expected = 2
+		}
+		if fake.policy == nil || len(fake.policy.GetRules()) != expected {
+			t.Fatal("incorrect Actor egress rules")
+		}
+		listed, err := adapter.ListSandboxes(ctx, &pb.ListSandboxesRequest{})
+		if err != nil || len(listed.GetSandboxes()) != 1 || listed.GetSandboxes()[0].GetSandboxId() != id {
+			t.Fatal("wrong listed workspace ID")
+		}
+		request.Egress = pb.Egress_EGRESS_PUBLIC
+		if mode == pb.Egress_EGRESS_PUBLIC {
+			request.Egress = pb.Egress_EGRESS_NONE
+		}
+		if _, err = adapter.CreateSandbox(ctx, request); status.Code(err) != codes.FailedPrecondition {
+			t.Fatal("changed egress on retry")
+		}
+		if fake.creates != 1 {
+			t.Fatalf("duplicate Actor creation: %d", fake.creates)
+		}
+		if _, err = adapter.StopSandbox(ctx, &pb.StopSandboxRequest{SandboxId: id}); err != nil {
 			t.Fatal(err)
 		}
-		actor := fake.actor.GetMetadata().GetName()
-		if result.GetDaemonEndpoint().GetHeaders()["ate-target-actor"] != "n8n/"+actor ||
-			len(result.GetDaemonEndpoint().GetHeaders()) != 1 {
-			t.Fatal("wrong actor route")
+		saved := fake.policy
+		fake.policy = &ate.EgressPolicy{Rules: []*ate.EgressRule{{}}}
+		if _, err = adapter.StartSandbox(ctx, &pb.StartSandboxRequest{SandboxId: id}); status.Code(err) != codes.FailedPrecondition {
+			t.Fatal("accepted changed policy")
 		}
-	}
-	if fake.policy == nil || len(fake.policy.GetRules()) != 0 {
-		t.Fatal("workspace must remain offline")
-	}
-	if fake.creates != 1 {
-		t.Fatalf("duplicate Actor creation: %d", fake.creates)
-	}
-	if _, err = adapter.StopSandbox(ctx, &pb.StopSandboxRequest{SandboxId: id}); err != nil {
-		t.Fatal(err)
-	}
-	result, err := adapter.StartSandbox(ctx, &pb.StartSandboxRequest{SandboxId: id})
-	if err != nil || result.GetKept() != pb.StopKeeps_STOP_KEEPS_FILES {
-		t.Fatalf("start: %v, %v", result, err)
-	}
-	if _, err = adapter.DeleteSandbox(ctx, &pb.DeleteSandboxRequest{SandboxId: id}); err != nil {
-		t.Fatal(err)
-	}
-	if fake.actor != nil {
-		t.Fatal("Actor was not deleted")
+		fake.policy = saved
+		result, err := adapter.StartSandbox(ctx, &pb.StartSandboxRequest{SandboxId: id})
+		if err != nil || result.GetKept() != pb.StopKeeps_STOP_KEEPS_FILES {
+			t.Fatalf("start: %v, %v", result, err)
+		}
+		if _, err = adapter.DeleteSandbox(ctx, &pb.DeleteSandboxRequest{SandboxId: id}); err != nil {
+			t.Fatal(err)
+		}
+		if fake.actor != nil {
+			t.Fatal("Actor was not deleted")
+		}
 	}
 }
 

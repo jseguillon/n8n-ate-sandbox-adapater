@@ -85,6 +85,7 @@ for secret in substrate-remote-auth substrate-remote-tls "$RUNNER_REGISTRATION_S
 	fi
 done
 
+KUBECONFIG="$kubeconfig" KIND_CLUSTER="$KIND_CLUSTER" python3 scripts/configure-egress.py
 make substrate-remote-images ADAPTER_IMAGE="$ADAPTER_IMAGE" RUNNER_IMAGE="$RUNNER_IMAGE"
 if [[ -n $KIND_IMAGE_REGISTRY ]]; then
 	# Use the cluster registry mirror when kind load cannot read containerd.

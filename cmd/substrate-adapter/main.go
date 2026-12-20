@@ -47,18 +47,6 @@ func main() {
 	}
 }
 
-func configureEgressPolicy(adapter *substrateadapter.Server) error {
-	egress := os.Getenv("SUBSTRATE_EGRESS_POLICY")
-	if egress != "" && egress != "reject" && egress != "force-offline" {
-		return errors.New("SUBSTRATE_EGRESS_POLICY must be reject or force-offline")
-	}
-	adapter.ForceOfflineEgress = egress == "force-offline"
-	if adapter.ForceOfflineEgress {
-		slog.Warn("Public egress requests will create offline workspaces")
-	}
-	return nil
-}
-
 func run() error {
 	token := os.Getenv("SUBSTRATE_ADAPTER_TOKEN")
 	if len(token) < 32 || strings.TrimSpace(token) != token {
@@ -102,9 +90,6 @@ func run() error {
 		if err := adapter.MigrateTemplate(previous); err != nil {
 			return err
 		}
-	}
-	if err := configureEgressPolicy(adapter); err != nil {
-		return err
 	}
 	slog.Warn("The experimental remote runtime uses an ActorTemplate with port 80 and NET_BIND_SERVICE")
 	cert, err := tls.LoadX509KeyPair(os.Getenv("SUBSTRATE_ADAPTER_TLS_CERT_FILE"), os.Getenv("SUBSTRATE_ADAPTER_TLS_KEY_FILE"))

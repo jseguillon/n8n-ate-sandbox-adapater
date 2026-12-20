@@ -13,7 +13,7 @@ export ADAPTER_IMAGE="ghcr.io/jseguillon/n8n-ate-sandbox-adapater:${COMMIT_SHA:?
 docker pull "$ADAPTER_IMAGE"
 ```
 
-1. Provision an ATE WorkerPool and Atespace. Configure the [access policy](docs/examples/substrate-remote/access-policy.yaml) for the adapter ServiceAccount.
+1. Configure [destination filtering](#workspace-network-access) before connecting the runner. Provision an ATE WorkerPool and Atespace. Configure the [access policy](docs/examples/substrate-remote/access-policy.yaml) for the adapter ServiceAccount.
 2. Create the [ActorTemplate](docs/examples/substrate-remote/actor-template.yaml) with the worker selector and the same workspace image digest used by the runner. Wait for its golden tag.
 3. Configure the [adapter and runner workloads](docs/examples/substrate-remote/workloads.yaml) with the identities, Secrets and resource limits described below. Set the adapter image to the published revision. The examples use shell variable substitution.
 4. Connect the runner to your Sandbox Service API. The [example API manifest](docs/examples/substrate-remote/sandbox-api.yaml) uses `SANDBOX_API_IMAGE` and expects API configuration and TLS Secrets.
@@ -31,7 +31,7 @@ The script uses the sibling n8n-sandbox-service-substrate checkout at the commit
 
 [Dockerfile.workspace](Dockerfile.workspace) pins the official n8n sandbox image by digest and installs workflow SDK 1.5.2 for n8n 3.5.4. Match the SDK version when updating n8n. On a fresh install the script pushes the derived image to the Kind registry and passes its digest as `SANDBOX_IMAGE` to both the ActorTemplate and the runner. If you call `deploy-substrate-remote-kind.sh` directly, supply that same digest-pinned image reference.
 
-The smoke test installs the deployed Assistant manifest in an offline Actor, writes different files in two isolated workspaces, streams execution output, waits for an idle suspend and verifies the Actor UID and file after resume. It deletes its workspaces. A repeat run on an existing Kind deployment reuses the platform, API and workspace image and rebuilds the adapter and runner. Restarting the runner can delete its old workspaces.
+The Kind test checks offline DNS, public HTTPS and private IP denial. It installs the deployed Assistant manifest in an offline Actor, writes different files in two isolated workspaces, streams execution output, waits for an idle suspend and verifies the Actor UID and file after resume. It deletes its workspaces. A repeat run on an existing Kind deployment reuses the platform, API and workspace image and rebuilds the adapter and runner. Restarting the runner can delete its old workspaces.
 
 Open http://localhost:5678 after running these commands in a separate shell.
 
@@ -66,9 +66,22 @@ The adapter requires a ROOTFS ActorTemplate with a ready golden snapshot tag. Th
 
 When switching an existing deployment to a new template with the same image and limits, set `SUBSTRATE_PREVIOUS_ACTOR_TEMPLATE` to the original name before starting the adapter. Keep it set to retain the original Actor name prefix. Existing Actors keep their template. New Actors use the golden template. Update the adapter alone to avoid runner cleanup.
 
-## Compatibility
+## Workspace network access
 
-`SUBSTRATE_EGRESS_POLICY` defaults to `reject`, which refuses public egress requests. The [Kind manifest](docs/examples/substrate-remote/workloads.yaml) sets `force-offline` to accept those requests with an empty egress policy. The API still reports public access. Unknown values prevent startup.
+The runner selects a native ATE policy when creating each workspace. There is no adapter override.
+
+| Sandbox Service request | Actor policy |
+| --- | --- |
+| `none` | Empty rules. External DNS and outbound connections are denied. |
+| `public` | HTTP on port 80 and TLS passthrough on port 443 for public destinations. |
+
+Stock n8n 3.5.4 Assistant requests `public` even for local commands. Existing offline Actors stay offline. Start a new workspace for Internet access. The adapter rejects a different mode on retry and checks the stored policy before resume.
+
+**Destination filtering is required.** ATE hostname rules alone cannot enforce the runner's [blocked ranges](internal/substrateadapter/blocked-cidrs.txt). The [Kind installer](scripts/configure-egress.py) restricts the existing ATE v1.0.1 Envoy DNS cache to IPv4 and adds the exclusions to its resolved address filter for both protocols. This affects every Actor using that ATE deployment. Use a dedicated cluster.
+
+On other installations, enforce equivalent exclusions for resolved addresses and IP literals, disable IPv6 egress and verify the restrictions after ATE upgrades. The adapter rejects unknown requested ranges but cannot inspect the live network configuration. Do not deploy with an unrestricted default gateway.
+
+## Compatibility
 
 The router uses port 80 and the ActorTemplate adds `NET_BIND_SERVICE`. Suspending a running Actor waits for its ROOTFS snapshot to reach durable storage. Resume preserves files only. Code sandboxes and shared volumes are unsupported. The Kind example gives n8n an administrative API credential over internal HTTP. Review credential scope, network access and storage before sharing a deployment.
 

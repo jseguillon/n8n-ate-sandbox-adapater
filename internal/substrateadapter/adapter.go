@@ -29,7 +29,6 @@ type Server struct {
 	control                                                     ate.ControlClient
 	space, template, previousTemplate, runnerID, prefix, router string
 	capacity                                                    int32
-	ForceOfflineEgress                                          bool
 	mutations                                                   sync.Mutex
 }
 
@@ -74,7 +73,7 @@ func (s *Server) endpoint(ref *ate.ObjectRef) *pb.DaemonEndpoint {
 	return &pb.DaemonEndpoint{BaseUrl: s.router, Headers: map[string]string{"ate-target-actor": ref.GetAtespace() + "/" + ref.GetName()}}
 }
 func (s *Server) owns(actor *ate.Actor) bool {
-	name := actor.GetMetadata().GetName()
+	name := strings.TrimPrefix(actor.GetMetadata().GetName(), webPrefix)
 	if !strings.HasPrefix(name, s.prefix) {
 		return false
 	}
@@ -86,10 +85,20 @@ func (s *Server) owns(actor *ate.Actor) bool {
 }
 func (s *Server) get(ctx context.Context, ref *ate.ObjectRef) (*ate.Actor, error) {
 	actor, err := s.control.GetActor(ctx, &ate.GetActorRequest{Actor: ref})
-	if err == nil && !s.owns(actor) {
+	if err == nil && (!s.owns(actor) || actor.GetMetadata().GetName() != ref.GetName()) {
 		return nil, status.Error(codes.FailedPrecondition, "Actor is not owned by this adapter")
 	}
 	return actor, err
+}
+
+func (s *Server) lookup(ctx context.Context, offline *ate.ObjectRef) (*ate.Actor, *ate.ObjectRef, error) {
+	actor, err := s.get(ctx, offline)
+	if status.Code(err) != codes.NotFound {
+		return actor, offline, err
+	}
+	web := &ate.ObjectRef{Atespace: s.space, Name: webPrefix + offline.GetName()}
+	actor, err = s.get(ctx, web)
+	return actor, web, err
 }
 
 func (s *Server) getTemplate(ctx context.Context) (*ate.ActorTemplate, error) {
@@ -129,9 +138,8 @@ func (s *Server) validateRequest(request *pb.CreateSandboxRequest, template *ate
 		len(request.GetVolumes()) != 0 || len(request.GetLabels()) != 1 || request.GetLabels()["runner_id"] != s.runnerID {
 		return status.Error(codes.InvalidArgument, "expected a workspace from the configured runner without volumes")
 	}
-	// Stock n8n requests public access even for local commands. The adapter still installs an empty policy.
-	if request.GetEgress() != pb.Egress_EGRESS_NONE && (!s.ForceOfflineEgress || request.GetEgress() != pb.Egress_EGRESS_PUBLIC) {
-		return status.Error(codes.InvalidArgument, "only offline workspace egress is supported")
+	if err := validateEgress(request); err != nil {
+		return err
 	}
 	configured := template.GetContainers()[0]
 	image := request.GetImage()
@@ -174,7 +182,7 @@ func capacityError() error {
 	return base.Err()
 }
 
-// CreateSandbox installs an empty egress policy before the first resume.
+// CreateSandbox installs the requested egress policy before the first resume.
 func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxRequest) (*pb.CreateSandboxResponse, error) {
 	ref, err := s.ref(request.GetSandboxId())
 	if err != nil {
@@ -192,7 +200,13 @@ func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxReq
 	if err = s.validateRequest(request, template); err != nil {
 		return nil, err
 	}
-	actor, err := s.get(ctx, ref)
+	actor, existingRef, err := s.lookup(ctx, ref)
+	if request.GetEgress() == pb.Egress_EGRESS_PUBLIC {
+		ref = &ate.ObjectRef{Atespace: s.space, Name: webPrefix + ref.Name}
+	}
+	if err == nil && existingRef.GetName() != ref.GetName() {
+		return nil, status.Error(codes.FailedPrecondition, "cannot change workspace egress")
+	}
 	if status.Code(err) == codes.NotFound {
 		existing, listErr := s.ListSandboxes(ctx, &pb.ListSandboxesRequest{})
 		if listErr != nil {
@@ -211,17 +225,15 @@ func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxReq
 	if actor.GetStatus().GetState() == ate.ActorState_ACTOR_STATE_CRASHED {
 		return nil, status.Error(codes.FailedPrecondition, "Actor crashed; refusing to restore stale workspace")
 	}
-	// Read an existing policy to ensure a repeated request does not accept a
-	// workspace that an operator changed to allow egress.
-	policy, err := s.control.GetActorEgressPolicy(ctx, &ate.GetActorEgressPolicyRequest{Actor: ref, Name: "default"})
+	err = s.checkPolicy(ctx, ref)
 	if status.Code(err) == codes.NotFound {
-		policy, err = s.control.CreateActorEgressPolicy(ctx, &ate.CreateActorEgressPolicyRequest{Actor: ref, EgressPolicy: &ate.EgressPolicy{Metadata: &ate.ResourceMetadata{Atespace: s.space, Name: "default"}}})
+		_, err = s.control.CreateActorEgressPolicy(ctx, &ate.CreateActorEgressPolicyRequest{Actor: ref, EgressPolicy: &ate.EgressPolicy{Metadata: &ate.ResourceMetadata{Atespace: s.space, Name: "default"}, Rules: actorRules(ref)}})
+		if err == nil {
+			err = s.checkPolicy(ctx, ref)
+		}
 	}
 	if err != nil {
 		return nil, err
-	}
-	if len(policy.GetRules()) != 0 {
-		return nil, status.Error(codes.FailedPrecondition, "Actor has a non-empty egress policy")
 	}
 	if actor.GetStatus().GetState() != ate.ActorState_ACTOR_STATE_RUNNING {
 		if _, err = s.control.ResumeActor(ctx, &ate.ResumeActorRequest{Actor: ref}); err != nil {
@@ -250,7 +262,7 @@ func (s *Server) GetSandbox(ctx context.Context, request *pb.GetSandboxRequest) 
 	if err != nil {
 		return nil, err
 	}
-	actor, err := s.get(ctx, ref)
+	actor, ref, err := s.lookup(ctx, ref)
 	if status.Code(err) == codes.NotFound {
 		return &pb.GetSandboxResponse{State: pb.SandboxState_SANDBOX_STATE_GONE}, nil
 	}
@@ -276,7 +288,7 @@ func (s *Server) StopSandbox(ctx context.Context, request *pb.StopSandboxRequest
 	if err != nil {
 		return nil, err
 	}
-	actor, err := s.get(ctx, ref)
+	actor, ref, err := s.lookup(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -304,7 +316,7 @@ func (s *Server) StartSandbox(ctx context.Context, request *pb.StartSandboxReque
 	if err != nil {
 		return nil, err
 	}
-	actor, err := s.get(ctx, ref)
+	actor, ref, err := s.lookup(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -314,6 +326,9 @@ func (s *Server) StartSandbox(ctx context.Context, request *pb.StartSandboxReque
 	}
 	if state == pb.SandboxState_SANDBOX_STATE_GONE {
 		return nil, status.Error(codes.NotFound, "Actor is gone")
+	}
+	if err = s.checkPolicy(ctx, ref); err != nil {
+		return nil, err
 	}
 	kept := pb.StopKeeps_STOP_KEEPS_FILES
 	if state == pb.SandboxState_SANDBOX_STATE_STOPPED {
@@ -333,7 +348,7 @@ func (s *Server) DeleteSandbox(ctx context.Context, request *pb.DeleteSandboxReq
 	if err != nil {
 		return nil, err
 	}
-	actor, err := s.get(ctx, ref)
+	actor, ref, err := s.lookup(ctx, ref)
 	if status.Code(err) == codes.NotFound {
 		return &pb.DeleteSandboxResponse{}, nil
 	}
@@ -375,7 +390,7 @@ func (s *Server) ListSandboxes(ctx context.Context, request *pb.ListSandboxesReq
 				state = pb.SandboxState_SANDBOX_STATE_STOPPED
 			}
 			result.Sandboxes = append(result.Sandboxes, &pb.SandboxSummary{
-				SandboxId: strings.TrimPrefix(actor.GetMetadata().GetName(), s.prefix), State: state, Labels: maps.Clone(labels),
+				SandboxId: strings.TrimPrefix(strings.TrimPrefix(actor.GetMetadata().GetName(), webPrefix), s.prefix), State: state, Labels: maps.Clone(labels),
 			})
 		}
 		query.Options.PageToken = page.GetNextPageToken()

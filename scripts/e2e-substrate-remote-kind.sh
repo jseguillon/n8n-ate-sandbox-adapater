@@ -280,6 +280,7 @@ YAML
 	}
 	wait_for 'gVisor worker' 240 worker_ready
 fi
+python3 scripts/configure-egress.py
 if ! ate --preview get actor-template "$ACTOR_TEMPLATE" --atespace "$ATESPACE" >/dev/null 2>&1; then
 	envsubst <docs/examples/substrate-remote/actor-template.yaml | ate --preview create actor-template --filename -
 fi
@@ -338,12 +339,19 @@ create() {
 		}
 }
 # The n8n Assistant asks for public egress even for local commands.
-left=$(create left public)
-right=$(create right none)
+left=$(create left none)
+right=$(create right public)
 [[ $left != "$right" ]] || {
 	echo '::error::Expected distinct workspace IDs'
 	exit 1
 }
+check_egress() {
+	local label=$1 id=$2 script=$3
+	request "$label" -H 'Content-Type: application/json' --data "$(jq -cn --arg command "node -e '$script'" '{command:$command,timeout_ms:15000}')" "$api_url/sandboxes/$id/executions"
+	jq -es 'any(.[]; .type == "exit" and .exit_code == 0)' "$artifacts/$label.log" >/dev/null
+}
+check_egress offline-dns "$left" 'require("dns").resolve4("example.com", err => process.exit(err?.code === "ENOTFOUND" ? 0 : 1))'
+check_egress public-web "$right" 'Promise.all([fetch("https://registry.npmjs.org/-/ping"),fetch("http://10.0.0.1")]).then(([web,privateIP]) => process.exit(web.ok && privateIP.status === 403 ? 0 : 1))'
 # Use the manifest shipped by the deployed Assistant, including its SDK pin.
 k -n "$SERVICE_NS" exec deployment/n8n -- sh -c 'cd /usr/local/lib/node_modules/n8n && node -p "require(\"./node_modules/@n8n/instance-ai/dist/workspace/sandbox-setup.js\").PACKAGE_JSON"' >"$work/package.json"
 request assistant-manifest -X PUT -H 'Content-Type: application/octet-stream' --data-binary "@$work/package.json" "$api_url/sandboxes/$left/files?path=/home/user/workspace/package.json"

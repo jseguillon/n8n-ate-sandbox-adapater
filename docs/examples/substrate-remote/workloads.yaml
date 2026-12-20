@@ -47,7 +47,6 @@ spec:
           env:
             - {name: SUBSTRATE_ADAPTER_CAPACITY, value: "16"}
             - {name: SUBSTRATE_ADAPTER_RUNNER_ID, value: "${RUNNER_ID}"}
-            - {name: SUBSTRATE_EGRESS_POLICY, value: "force-offline"}
             - {name: SUBSTRATE_ATESPACE, value: "${ATESPACE}"}
             - {name: SUBSTRATE_ACTOR_TEMPLATE, value: "${ACTOR_TEMPLATE}"}
             - {name: SUBSTRATE_API_ENDPOINT, value: "${ATE_API_ENDPOINT}"}
