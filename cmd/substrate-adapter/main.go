@@ -92,9 +92,9 @@ func run() error {
 		}
 	}
 	slog.Warn("The experimental remote runtime uses an ActorTemplate with port 80 and NET_BIND_SERVICE")
-	cert, err := tls.LoadX509KeyPair(os.Getenv("SUBSTRATE_ADAPTER_TLS_CERT_FILE"), os.Getenv("SUBSTRATE_ADAPTER_TLS_KEY_FILE"))
+	serverTLS, err := serverTLSConfig(os.Getenv("SUBSTRATE_ADAPTER_TLS_CERT_FILE"), os.Getenv("SUBSTRATE_ADAPTER_TLS_KEY_FILE"))
 	if err != nil {
-		return fmt.Errorf("load adapter server TLS key pair: %w", err)
+		return err
 	}
 	authenticate := func(ctx context.Context, request any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
 		values := metadata.ValueFromIncomingContext(ctx, "authorization")
@@ -103,7 +103,7 @@ func run() error {
 		}
 		return next(ctx, request)
 	}
-	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13})), grpc.UnaryInterceptor(authenticate), grpc.StreamInterceptor(func(_ any, _ grpc.ServerStream, _ *grpc.StreamServerInfo, _ grpc.StreamHandler) error {
+	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(serverTLS)), grpc.UnaryInterceptor(authenticate), grpc.StreamInterceptor(func(_ any, _ grpc.ServerStream, _ *grpc.StreamServerInfo, _ grpc.StreamHandler) error {
 		return status.Error(codes.Unimplemented, "volume uploads are unsupported")
 	}))
 	pb.RegisterRemoteRuntimeServer(server, adapter)
@@ -116,4 +116,25 @@ func run() error {
 		return err
 	}
 	return server.Serve(listener)
+}
+
+// Kubernetes replaces the projected bundle while the adapter is running.
+// Read it once per handshake so the key and certificate always come from the same version.
+func serverTLSConfig(certPath, keyPath string) (*tls.Config, error) {
+	load := func(_ *tls.ClientHelloInfo) (*tls.Certificate, error) {
+		if certPath == keyPath {
+			bundle, err := os.ReadFile(certPath)
+			if err != nil {
+				return nil, err
+			}
+			certificate, err := tls.X509KeyPair(bundle, bundle)
+			return &certificate, err
+		}
+		certificate, err := tls.LoadX509KeyPair(certPath, keyPath)
+		return &certificate, err
+	}
+	if _, err := load(nil); err != nil {
+		return nil, fmt.Errorf("load adapter server TLS key pair: %w", err)
+	}
+	return &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: load}, nil
 }
