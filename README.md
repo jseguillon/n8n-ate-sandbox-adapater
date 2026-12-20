@@ -8,7 +8,7 @@ Checked items are implemented in this branch.
 
 - [x] **Proof of concept.** Run stock n8n with a custom Sandbox Service build that supports mTLS from the remote runner to the ATE router and workspace stop and resume.
 - [x] **Unmodified upstream Sandbox Service.** Use the released API and remote runner with daemon mTLS and workspace stop/start.
-- [ ] **Adapter scalability.** Allow independent workspaces to suspend and resume concurrently while protecting each workspace within one adapter process.
+- [x] **Workspace concurrency.** One adapter process serializes create, start, stop and delete requests per sandbox UUID. Other sandboxes can proceed while ATE saves a snapshot.
 - [ ] **mTLS from the remote runner to the adapter.** Verify the runner’s client certificate on the gRPC connection using a CA independent of ATE. Keep bearer authentication enabled.
 - [ ] **Remote runner configuration.** Document the gRPC address, shared token and TLS environment variables for both sides in one place.
 - [ ] **Adapter metrics.** Expose Prometheus metrics for adapter lock waits, local rejections, workspace bindings and the Go process.

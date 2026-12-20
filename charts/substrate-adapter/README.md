@@ -1,6 +1,6 @@
 # Agent Substrate adapter for n8n Sandbox Service
 
-This chart installs one gRPC adapter, its ClusterIP Service on port 9443 and an optional ServiceAccount. The Helm release name is the Service name. Runners in the same trust domain can share a release. The adapter serializes workspace changes in memory, so upgrades use the Recreate strategy.
+This chart installs one gRPC adapter, its ClusterIP Service on port 9443 and an optional ServiceAccount. The Helm release name is the Service name. Runners in the same trust domain can share a release. The adapter serializes changes per sandbox UUID in memory, so upgrades use the Recreate strategy.
 
 ## Prerequisites
 
