@@ -10,6 +10,8 @@ Checked items are available on `main`.
 - [ ] **Unmodified upstream Sandbox Service.** Use an upstream release with the remote runner image, daemon mTLS and stop/start support. Validate the same Kind deployment without a custom merge.
 - [ ] **Adapter scalability.** Allow independent workspaces to suspend and resume concurrently while protecting each workspace and enforcing capacity within one adapter process.
 - [ ] **mTLS from the remote runner to the adapter.** Verify the runner’s projected ATE client certificate and SPIFFE identity on the gRPC connection. Keep bearer authentication enabled.
+- [ ] **Remote runner configuration.** Document the gRPC address, shared token and TLS environment variables for both sides in one place.
+- [ ] **Adapter metrics.** Expose Prometheus metrics for gRPC calls from the runner and calls to ATE, including latency, status and in-flight requests.
 
 ## Install with Helm
 
