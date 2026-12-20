@@ -1,0 +1,25 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: n8n
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: n8n}
+  template:
+    metadata:
+      labels: {app: n8n}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: n8n
+          image: docker.io/n8nio/n8n:3.5.4
+          readinessProbe:
+            httpGet: {path: /healthz, port: 5678}
+          env:
+            - {name: N8N_INSTANCE_AI_SANDBOX_ENABLED, value: "true"}
+            - {name: N8N_INSTANCE_AI_SANDBOX_PROVIDER, value: n8n-sandbox}
+            - {name: N8N_SANDBOX_SERVICE_URL, value: "http://sandbox-api:8080"}
+            - name: N8N_SANDBOX_SERVICE_API_KEY
+              valueFrom:
+                secretKeyRef: {name: api-ci-env, key: SANDBOX_API_KEYS}

@@ -31,7 +31,10 @@ jobs:
   smoke:
     needs: focused
     runs-on: ubuntu-latest
-    timeout-minutes: 24
+    permissions:
+      contents: read
+      packages: write
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
@@ -72,3 +75,16 @@ jobs:
           path: ${{ runner.temp }}/substrate-kind-diagnostics
           retention-days: 7
           if-no-files-found: warn
+      - name: Publish the tested adapter to GHCR
+        if: success() && github.ref == 'refs/heads/main' && github.repository == 'jseguillon/n8n-ate-sandbox-adapater'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          source=localhost:5001/n8n-ci/substrate-adapter
+          digest=$(crane digest "$source:poc")
+          image=ghcr.io/jseguillon/n8n-ate-sandbox-adapater
+          printf '%s' "$GH_TOKEN" | crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          crane copy "$source@$digest" "$image:$GITHUB_SHA"
+          test "$(crane digest "$image:$GITHUB_SHA")" = "$digest"
+          echo "Published $image@$digest" >> "$GITHUB_STEP_SUMMARY"
