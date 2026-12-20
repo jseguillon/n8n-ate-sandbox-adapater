@@ -41,15 +41,19 @@ jobs:
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6
         with:
           go-version-file: go.mod
-      - name: Install Kind and registry tooling
+      - name: Install Helm, Kind and registry tooling
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends gettext-base jq
+          curl -fsSLo "$RUNNER_TEMP/helm.tar.gz" https://get.helm.sh/helm-v3.19.4-linux-amd64.tar.gz
+          echo "759c656fbd9c11e6a47784ecbeac6ad1eb16a9e76d202e51163ab78504848862  $RUNNER_TEMP/helm.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/helm.tar.gz" -C "$RUNNER_TEMP" linux-amd64/helm
+          echo "$RUNNER_TEMP/linux-amd64" >> "$GITHUB_PATH"
           go install sigs.k8s.io/kind@v0.31.0
           go install github.com/google/go-containerregistry/cmd/crane@v0.22.1
-      - name: Test workspace routing, capacity and resume
+      - name: Test Helm installation, workspace routing, capacity and resume
         id: kind-test
-        run: ./scripts/e2e-substrate-remote-kind.sh
+        run: ./scripts/e2e-substrate-remote-kind.sh --helm
       - name: Summarize the Kind tests
         if: ${{ always() }}
         env:

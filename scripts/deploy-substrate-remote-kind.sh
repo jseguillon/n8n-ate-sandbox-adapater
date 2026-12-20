@@ -24,6 +24,12 @@ cd "$root"
 : "${ADAPTER_IMAGE:=n8n-substrate-adapter:kind}"
 : "${RUNNER_IMAGE:=n8n-runner-remote:kind}"
 : "${KIND_IMAGE_REGISTRY:=}"
+: "${deploy_mode:=manifest}"
+: "${image_path:=n8n-ci}"
+if [[ $deploy_mode == helm && -z $KIND_IMAGE_REGISTRY ]]; then
+	echo 'Use deploy-kind.sh --helm with the Kind image registry' >&2
+	exit 1
+fi
 [[ $SANDBOX_IMAGE =~ @sha256:[a-f0-9]{64}$ ]] || {
 	echo "SANDBOX_IMAGE must be pinned by digest" >&2
 	exit 1
@@ -77,7 +83,9 @@ case "$namespace" in
 		bash scripts/bootstrap-substrate-remote-kind.sh
 	;;
 esac
-for secret in substrate-remote-auth substrate-remote-tls "$RUNNER_REGISTRATION_SECRET" "$RUNNER_TLS_SECRET"; do
+secrets=(substrate-remote-auth "$RUNNER_REGISTRATION_SECRET" "$RUNNER_TLS_SECRET")
+if [[ $deploy_mode == manifest ]]; then secrets+=(substrate-remote-tls); fi
+for secret in "${secrets[@]}"; do
 	if ! "${kubectl_cmd[@]}" -n "$SERVICE_NS" get secret "$secret" -o name >/dev/null; then
 		printf 'Cannot read Secret %s in %s on kind-%s. See README.md for Kind setup.\n' \
 			"$secret" "$SERVICE_NS" "$KIND_CLUSTER" >&2
@@ -93,8 +101,8 @@ if [[ -n $KIND_IMAGE_REGISTRY ]]; then
 		echo "Missing required tool: crane" >&2
 		exit 1
 	}
-	adapter_ref="$KIND_IMAGE_REGISTRY/n8n-ci/substrate-adapter:kind"
-	runner_ref="$KIND_IMAGE_REGISTRY/n8n-ci/runner-remote:kind"
+	adapter_ref="$KIND_IMAGE_REGISTRY/$image_path/substrate-adapter:kind"
+	runner_ref="$KIND_IMAGE_REGISTRY/$image_path/runner-remote:kind"
 	docker tag "$ADAPTER_IMAGE" "$adapter_ref"
 	docker tag "$RUNNER_IMAGE" "$runner_ref"
 	docker push "$adapter_ref"
@@ -105,6 +113,20 @@ else
 	kind load docker-image --name "$KIND_CLUSTER" "$ADAPTER_IMAGE" "$RUNNER_IMAGE"
 fi
 
-envsubst <"$assets/workloads.yaml" | "${kubectl_cmd[@]}" -n "$SERVICE_NS" apply -f -
+if [[ $deploy_mode == helm ]]; then
+	helm upgrade --install substrate-remote-adapter charts/substrate-adapter \
+		--kubeconfig "$kubeconfig" --kube-context "kind-$KIND_CLUSTER" --namespace "$SERVICE_NS" \
+		--set-string image.repository="${adapter_ref%:*}" --set-string image.digest="${ADAPTER_IMAGE##*@}" \
+		--set-string runner.id="$RUNNER_ID" --set-string ate.atespace="$ATESPACE" \
+		--set-string ate.actorTemplate="$ACTOR_TEMPLATE" --set-string ate.apiEndpoint="$ATE_API_ENDPOINT" \
+		--set-string ate.tokenAudience="$ATE_TOKEN_AUDIENCE" --set-string ate.routerOrigin="$ROUTER_ORIGIN" \
+		--wait --timeout 3m
+	envsubst <"$assets/runner.yaml" >"$kubeconfig_dir/runner.yaml"
+	cp "$assets/helm-runner/kustomization.yaml" "$kubeconfig_dir/"
+	"${kubectl_cmd[@]}" -n "$SERVICE_NS" apply -k "$kubeconfig_dir"
+else
+	envsubst <"$assets/workloads.yaml" | "${kubectl_cmd[@]}" -n "$SERVICE_NS" apply -f -
+	envsubst <"$assets/runner.yaml" | "${kubectl_cmd[@]}" -n "$SERVICE_NS" apply -f -
+fi
 "${kubectl_cmd[@]}" -n "$SERVICE_NS" rollout status deployment/substrate-remote-adapter --timeout=120s
 "${kubectl_cmd[@]}" -n "$SERVICE_NS" rollout status statefulset/substrate-remote-runner --timeout=120s

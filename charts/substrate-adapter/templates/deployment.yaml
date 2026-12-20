@@ -1,0 +1,115 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "substrate-adapter.labels" . | nindent 4 }}
+spec:
+  # The adapter serializes workspace changes within a single process.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "substrate-adapter.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "substrate-adapter.labels" . | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "substrate-adapter.account" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: adapter
+          image: {{ include "substrate-adapter.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: grpc
+              containerPort: 9443
+          readinessProbe:
+            tcpSocket:
+              port: grpc
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          env:
+            - name: SUBSTRATE_ADAPTER_CAPACITY
+              value: {{ .Values.runner.capacity | quote }}
+            - name: SUBSTRATE_ADAPTER_RUNNER_ID
+              value: {{ .Values.runner.id | quote }}
+            - name: SUBSTRATE_ATESPACE
+              value: {{ .Values.ate.atespace | quote }}
+            - name: SUBSTRATE_ACTOR_TEMPLATE
+              value: {{ .Values.ate.actorTemplate | quote }}
+            {{- with .Values.ate.previousActorTemplate }}
+            - name: SUBSTRATE_PREVIOUS_ACTOR_TEMPLATE
+              value: {{ . | quote }}
+            {{- end }}
+            - name: SUBSTRATE_API_ENDPOINT
+              value: {{ .Values.ate.apiEndpoint | quote }}
+            - name: SUBSTRATE_ROUTER_ORIGIN
+              value: {{ .Values.ate.routerOrigin | quote }}
+            - name: SUBSTRATE_CA_FILE
+              value: /ate/ca.crt
+            - name: SUBSTRATE_TOKEN_FILE
+              value: /ate/token
+            - name: SUBSTRATE_ADAPTER_TLS_CERT_FILE
+              value: /ate/serving.pem
+            - name: SUBSTRATE_ADAPTER_TLS_KEY_FILE
+              value: /ate/serving.pem
+            - name: SUBSTRATE_ADAPTER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.auth.existingSecret | quote }}
+                  key: {{ .Values.auth.tokenKey | quote }}
+          volumeMounts:
+            - {name: identity, mountPath: /ate, readOnly: true}
+      volumes:
+        - name: identity
+          projected:
+            defaultMode: 0440
+            sources:
+              - podCertificate:
+                  signerName: {{ .Values.ate.trustBundle.signerName | quote }}
+                  keyType: ECDSAP256
+                  credentialBundlePath: serving.pem
+              - serviceAccountToken:
+                  audience: {{ .Values.ate.tokenAudience | quote }}
+                  expirationSeconds: 3600
+                  path: token
+              - clusterTrustBundle:
+                  signerName: {{ .Values.ate.trustBundle.signerName | quote }}
+                  labelSelector:
+                    matchLabels:
+                      {{- toYaml .Values.ate.trustBundle.matchLabels | nindent 22 }}
+                  path: ca.crt
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

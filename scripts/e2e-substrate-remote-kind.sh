@@ -7,6 +7,23 @@ umask 077
 	echo 'This test requires an ephemeral GitHub-hosted Actions runner.' >&2
 	exit 1
 }
+local_run=false
+if [[ ${1:-} == --local ]]; then
+	local_run=true
+	shift
+fi
+export deploy_mode=manifest
+api_port=18080
+export image_path=n8n-ci
+if [[ ${1:-} == --helm ]]; then
+	deploy_mode=helm
+	shift
+	helm lint --strict "$(dirname "$0")/../charts/substrate-adapter"
+fi
+if (($#)); then
+	echo "Usage: deploy-kind.sh [--helm]" >&2
+	exit 2
+fi
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
 work=$(mktemp -d)
@@ -20,14 +37,24 @@ elif [[ $(git -C "$SERVICE_DIR" rev-parse HEAD) != "$rev" ]]; then
 	exit 1
 fi
 if ! command -v jq >/dev/null; then
-	ln -s "$(command -v gojq)" "$work/jq"
+	gojq_path=$(command -v gojq || printf '%s/bin/gojq' "$(go env GOPATH)")
+	if [[ ! -x $gojq_path ]]; then
+		echo "Install jq or gojq before running the Kind tests" >&2
+		exit 1
+	fi
+	ln -s "$gojq_path" "$work/jq"
 	export PATH="$work:$PATH"
 fi
 artifacts="${RUNNER_TEMP:-$work}/substrate-kind-diagnostics"
 mkdir -p "$artifacts"
 export KUBECONFIG="$work/kubeconfig"
-if [[ ${1:-} == --local ]]; then
+if $local_run; then
 	export KIND_CLUSTER=n8n-ate
+	if [[ $deploy_mode == helm ]]; then
+		KIND_CLUSTER=n8n-ate-helm
+		api_port=18081
+		image_path=n8n-helm
+	fi
 	worker_count=${ATE_WORKER_COUNT:-3}
 else
 	worker_count=1
@@ -67,7 +94,7 @@ cleanup() {
 			k -n "$SERVICE_NS" logs statefulset/substrate-remote-runner --tail=80 || true
 			k -n ate-system get svc,pods -o wide || true
 		fi
-		[[ $KIND_CLUSTER == n8n-ate ]] || kind delete cluster --name "$KIND_CLUSTER" --kubeconfig "$KUBECONFIG" || true
+		$local_run || kind delete cluster --name "$KIND_CLUSTER" --kubeconfig "$KUBECONFIG" || true
 	fi
 	rm -rf -- "$work"
 	exit "$code"
@@ -125,8 +152,9 @@ wait_for() {
 	done
 }
 
-if kind get clusters | grep -Fxq "$KIND_CLUSTER"; then
-	[[ $KIND_CLUSTER == n8n-ate ]] || exit 1
+kind_clusters=$(kind get clusters)
+if grep -Fxq "$KIND_CLUSTER" <<<"$kind_clusters"; then
+	$local_run || exit 1
 	kind get kubeconfig --name "$KIND_CLUSTER" >"$KUBECONFIG"
 	k -n "$SERVICE_NS" get secret api-ci-env >/dev/null
 	api_key=$(k -n "$SERVICE_NS" get secret api-ci-env -o jsonpath='{.data.SANDBOX_API_KEYS}' | base64 -d)
@@ -142,6 +170,10 @@ else
 		cd "$work/substrate"
 		if docker inspect kind-registry >/dev/null 2>&1; then
 			echo "Existing kind-registry conflicts with ATE" >&2
+			exit 1
+		fi
+		if docker inspect n8n-ate-registry >/dev/null 2>&1 && ! docker port n8n-ate-registry 5000/tcp | grep -Fxq '127.0.0.1:5001'; then
+			echo 'Existing n8n-ate-registry must be running on port 5001' >&2
 			exit 1
 		fi
 		sed -i 's/reg_name="kind-registry"/reg_name="n8n-ate-registry"/;s/docker network connect "kind"/docker network connect --alias kind-registry "kind"/' hack/create-kind-cluster.sh
@@ -182,31 +214,33 @@ YAML
 	echo '::endgroup::'
 
 	echo '::group::Build the workspace image and deploy the sandbox API'
-	image="$KIND_IMAGE_REGISTRY/n8n-ci/workspace:smoke"
+	image="$KIND_IMAGE_REGISTRY/$image_path/workspace:smoke"
 	docker build -f Dockerfile.workspace -t "$image" .
 	docker push "$image"
 	export SANDBOX_IMAGE
 	SANDBOX_IMAGE="$image@$(crane digest "$image")"
-	api_image="$KIND_IMAGE_REGISTRY/n8n-ci/sandbox-api:smoke"
+	api_image="$KIND_IMAGE_REGISTRY/$image_path/sandbox-api:smoke"
 	docker build -f "$SERVICE_DIR/Dockerfile.api" -t "$api_image" "$SERVICE_DIR"
 	docker push "$api_image"
 	api_image="$api_image@$(crane digest "$api_image")"
 
 	bash "$SERVICE_DIR/scripts/bootstrap-mtls.sh" --out-dir "$work/tls" --api-san "$api_dns" --control-sans "$runner_dns"
-	adapter_dns="substrate-remote-adapter.$SERVICE_NS.svc"
-	openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$adapter_dns" \
-		-keyout "$work/adapter.key" -out "$work/adapter.csr" 2>/dev/null
-	printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$adapter_dns" >"$work/adapter.ext"
-	openssl x509 -req -in "$work/adapter.csr" -CA "$work/tls/ca.crt" -CAkey "$work/tls/ca.key" -CAcreateserial \
-		-days 1 -extfile "$work/adapter.ext" -out "$work/adapter.crt" 2>/dev/null
+	if [[ $deploy_mode == manifest ]]; then
+		adapter_dns="substrate-remote-adapter.$SERVICE_NS.svc"
+		openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$adapter_dns" \
+			-keyout "$work/adapter.key" -out "$work/adapter.csr" 2>/dev/null
+		printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$adapter_dns" >"$work/adapter.ext"
+		openssl x509 -req -in "$work/adapter.csr" -CA "$work/tls/ca.crt" -CAkey "$work/tls/ca.key" -CAcreateserial \
+			-days 1 -extfile "$work/adapter.ext" -out "$work/adapter.crt" 2>/dev/null
+		k -n "$SERVICE_NS" create secret generic substrate-remote-tls \
+			--from-file=ca.crt="$work/tls/ca.crt" --from-file=tls.crt="$work/adapter.crt" --from-file=tls.key="$work/adapter.key"
+	fi
 
 	api_key=$(openssl rand -hex 32)
 	runner_key=$(openssl rand -hex 32)
 	registration=$(openssl rand -hex 32)
 	adapter_key=$(openssl rand -hex 32)
-	k -n "$SERVICE_NS" create secret generic substrate-remote-auth --from-literal=token="$adapter_key"
-	k -n "$SERVICE_NS" create secret generic substrate-remote-tls \
-		--from-file=ca.crt="$work/tls/ca.crt" --from-file=tls.crt="$work/adapter.crt" --from-file=tls.key="$work/adapter.key"
+	printf '%s' "$adapter_key" | k -n "$SERVICE_NS" create secret generic substrate-remote-auth --from-file=token=/dev/stdin
 	k -n "$SERVICE_NS" create secret generic "$RUNNER_TLS_SECRET" --from-file="$work/tls/runner"
 	k -n "$SERVICE_NS" create secret generic api-ci-tls --from-file="$work/tls/api"
 	cat >"$work/runner.env" <<ENV
@@ -297,9 +331,9 @@ wait_for 'golden ROOTFS snapshot' 300 golden_ready
 bash scripts/deploy-substrate-remote-kind.sh
 k -n "$SERVICE_NS" apply -f docs/n8n.yaml
 k -n "$SERVICE_NS" rollout status deployment/n8n --timeout=300s
-k -n "$SERVICE_NS" port-forward --address 127.0.0.1 service/sandbox-api 18080:8080 >"$work/port-forward.log" 2>&1 &
+k -n "$SERVICE_NS" port-forward --address 127.0.0.1 service/sandbox-api "$api_port:8080" >"$work/port-forward.log" 2>&1 &
 forward_pid=$!
-api_url=http://127.0.0.1:18080
+api_url=http://127.0.0.1:$api_port
 printf 'X-Api-Key: %s\n' "$api_key" >"$work/api-header"
 api() { curl --noproxy '*' -fsS --max-time 180 -H @"$work/api-header" "$@"; }
 runner_ready() {

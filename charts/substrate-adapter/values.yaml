@@ -1,0 +1,43 @@
+image:
+  repository: ghcr.io/jseguillon/n8n-ate-sandbox-adapater
+  # Empty uses the tested commit from Chart.appVersion. A digest takes precedence.
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+serviceAccount:
+  create: true
+  # Defaults to the release name.
+  name: ""
+  annotations: {}
+
+# Shared bearer token required by the remote runner.
+auth:
+  existingSecret: substrate-remote-auth
+  tokenKey: token
+
+runner:
+  id: substrate-remote-runner-0
+  capacity: 16
+
+ate:
+  atespace: ci-workspaces
+  actorTemplate: ci-golden-rootfs
+  previousActorTemplate: ""
+  apiEndpoint: api.ate-system.svc:443
+  routerOrigin: https://atenet-router.ate-system.svc:443
+  tokenAudience: api.ate-system.svc
+  trustBundle:
+    signerName: servicedns.podcert.ate.dev/identity
+    matchLabels:
+      podcert.ate.dev/canarying: live
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 32Mi
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

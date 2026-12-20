@@ -1,0 +1,62 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "definitions": {
+    "label": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"},
+    "text": {"type": "string", "minLength": 1}
+  },
+  "required": ["image", "runner", "ate", "auth", "serviceAccount"],
+  "properties": {
+    "runner": {
+      "type": "object",
+      "required": ["id", "capacity"],
+      "properties": {
+        "id": {"$ref": "#/definitions/text"},
+        "capacity": {"type": "integer", "minimum": 1, "maximum": 2147483647}
+      }
+    },
+    "image": {
+      "type": "object",
+      "required": ["repository", "pullPolicy"],
+      "properties": {
+        "repository": {"$ref": "#/definitions/text"},
+        "tag": {"type": "string"},
+        "digest": {"type": "string", "pattern": "^(sha256:[a-f0-9]{64})?$"},
+        "pullPolicy": {"enum": ["Always", "IfNotPresent", "Never"]}
+      }
+    },
+    "ate": {
+      "type": "object",
+      "required": ["atespace", "actorTemplate", "apiEndpoint", "routerOrigin", "tokenAudience", "trustBundle"],
+      "properties": {
+        "atespace": {"$ref": "#/definitions/label"},
+        "actorTemplate": {"$ref": "#/definitions/label"},
+        "previousActorTemplate": {"anyOf": [{"enum": [""]}, {"$ref": "#/definitions/label"}]},
+        "apiEndpoint": {"type": "string", "pattern": "^[^/ ]+:[0-9]+$"},
+        "routerOrigin": {"type": "string", "pattern": "^https://[^/@?# ]+/?$"},
+        "tokenAudience": {"$ref": "#/definitions/text"},
+        "trustBundle": {
+          "type": "object",
+          "required": ["signerName", "matchLabels"],
+          "properties": {
+            "signerName": {"$ref": "#/definitions/text"},
+            "matchLabels": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "string"}}
+          }
+        }
+      }
+    },
+    "serviceAccount": {
+      "type": "object",
+      "required": ["create"],
+      "properties": {"create": {"type": "boolean"}, "name": {"type": "string"}}
+    },
+    "auth": {
+      "type": "object",
+      "required": ["existingSecret", "tokenKey"],
+      "properties": {
+        "existingSecret": {"$ref": "#/definitions/text"},
+        "tokenKey": {"$ref": "#/definitions/text"}
+      }
+    }
+  }
+}
