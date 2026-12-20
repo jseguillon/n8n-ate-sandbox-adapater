@@ -44,6 +44,18 @@ The runner must verify the Service DNS name against the same Service DNS trust b
 | SANDBOX_RUNNER_REMOTE_ADAPTER_CA_FILE | /ate/ca.crt from the projected Service DNS trust bundle |
 | SANDBOX_RUNNER_REMOTE_ADAPTER_TOKEN | secretKeyRef to substrate-remote-auth, key token |
 
+## Require runner mTLS
+
+The Helm Kind installation enables runner mTLS. Standalone installs keep server TLS and bearer authentication by default. To require a client certificate, set `runner.mtls.enabled=true` and supply an explicit `image.digest` or `image.tag` built with runner mTLS support. The pinned default image predates the feature. An older image can ignore the new environment variables. Verify client rejection before admitting traffic.
+
+1. Project a PodIdentity credential for the runner with signer `podidentity.podcert.ate.dev/identity`. Set both `SANDBOX_RUNNER_REMOTE_ADAPTER_CERT_FILE` and `SANDBOX_RUNNER_REMOTE_ADAPTER_KEY_FILE` to its PEM bundle. Kind reuses `/ate/bundle.pem`. Keep the Service DNS CA file and shared bearer token configured.
+2. Set `runner.mtls.namespace` (defaults to the release namespace), `runner.mtls.serviceAccount` and `runner.mtls.trustDomain` to match the runner identity. Enable mTLS on the adapter after the runner is configured. Plan any runner replacement around workspace retention.
+3. Check that the runner registers and that a client without a certificate cannot complete an RPC. A certificate for another ServiceAccount must also fail.
+
+The adapter requires a chain trusted by the projected PodIdentity roots and a single URI SAN equal to the expected SPIFFE ID. The Kind runner SPIFFE ID is `spiffe://cluster.local/ns/sandbox-system/sa/substrate-remote-runner`. Use a dedicated runner ServiceAccount. The adapter loads client trust roots at startup. Restart it after replacing those roots.
+
+Outside Helm set `SUBSTRATE_ADAPTER_CLIENT_CA_FILE` and `SUBSTRATE_ADAPTER_RUNNER_SPIFFE_ID` together. Omitting both keeps server TLS plus the bearer token. Partial configuration fails at startup.
+
 ## Verify
 
 ```sh

@@ -20,6 +20,12 @@ auth:
 runner:
   id: substrate-remote-runner-0
   capacity: 16
+  mtls:
+    enabled: false
+    # Defaults to the release namespace.
+    namespace: ""
+    serviceAccount: substrate-remote-runner
+    trustDomain: cluster.local
 
 ate:
   atespace: ci-workspaces
