@@ -2,6 +2,15 @@
 
 This Go adapter implements the remote workspace lifecycle over authenticated gRPC. Each workspace maps to one Actor. The remote runner sends HTTPS requests directly to the ATE router with its projected client certificate and the adapter's `ate-target-actor` header. The adapter has no workspace HTTP listener.
 
+## Implementation plan
+
+Checked items are available on `main`.
+
+- [x] **Proof of concept.** Run stock n8n with a [custom Sandbox Service build](sandbox-service.rev) that supports mTLS from the remote runner to the ATE router and workspace stop and resume.
+- [ ] **Unmodified upstream Sandbox Service.** Use an upstream release with the remote runner image, daemon mTLS and stop/start support. Validate the same Kind deployment without a custom merge. Track [upstream #524](https://github.com/n8n-io/n8n-sandbox-service/pull/524) and [upstream #525](https://github.com/n8n-io/n8n-sandbox-service/pull/525).
+- [ ] **Adapter scalability.** Allow independent workspaces to suspend and resume concurrently while protecting each workspace and enforcing capacity within one adapter process. [PR #2](https://github.com/jseguillon/n8n-ate-sandbox-adapater/pull/2)
+- [ ] **mTLS from the remote runner to the adapter.** Verify the runner’s projected ATE client certificate and SPIFFE identity on the gRPC connection. Keep bearer authentication enabled. [PR #3](https://github.com/jseguillon/n8n-ate-sandbox-adapater/pull/3)
+
 ## Install with Helm
 
 See the [Helm chart](charts/substrate-adapter/README.md) for standalone installation. It uses ATE's projected Service DNS certificate, trust bundle and ServiceAccount token. The remote runner still requires a shared bearer token.
