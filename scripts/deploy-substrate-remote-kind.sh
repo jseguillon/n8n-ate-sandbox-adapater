@@ -22,8 +22,8 @@ cd "$root"
 : "${ATE_API_ENDPOINT:=api.ate-system.svc:443}"
 : "${ATE_TOKEN_AUDIENCE:=api.ate-system.svc}"
 : "${RUNNER_ID:=substrate-remote-runner-0}"
-: "${ADAPTER_IMAGE:=n8n-substrate-adapter:poc}"
-: "${RUNNER_IMAGE:=n8n-runner-remote:poc}"
+: "${ADAPTER_IMAGE:=n8n-substrate-adapter:kind}"
+: "${RUNNER_IMAGE:=n8n-runner-remote:kind}"
 : "${KIND_IMAGE_REGISTRY:=}"
 [[ $SANDBOX_IMAGE =~ @sha256:[a-f0-9]{64}$ ]] || {
 	echo "SANDBOX_IMAGE must be pinned by digest" >&2
@@ -71,7 +71,7 @@ fi
 kubectl_cmd=(kubectl --kubeconfig "$kubeconfig" --context "kind-$KIND_CLUSTER")
 assets=docs/examples/substrate-remote
 namespace=$("${kubectl_cmd[@]}" get namespace --ignore-not-found "$SERVICE_NS" \
-	-o 'go-template={{.metadata.name}}{{with index .metadata.labels "n8n.io/substrate-remote-lab"}} {{.}}{{end}}')
+	-o 'go-template={{.metadata.name}}{{with index .metadata.labels "n8n.io/substrate-remote-setup"}} {{.}}{{end}}')
 case "$namespace" in
 '' | "$SERVICE_NS pending" | "$SERVICE_NS platform-ready")
 	KUBECONFIG="$kubeconfig" KIND_CLUSTER="$KIND_CLUSTER" KIND_IMAGE_REGISTRY="$KIND_IMAGE_REGISTRY" \
@@ -80,7 +80,7 @@ case "$namespace" in
 esac
 for secret in substrate-remote-auth substrate-remote-tls "$RUNNER_REGISTRATION_SECRET" "$RUNNER_TLS_SECRET"; do
 	if ! "${kubectl_cmd[@]}" -n "$SERVICE_NS" get secret "$secret" -o name >/dev/null; then
-		printf 'Cannot read Secret %s in %s on kind-%s. See docs/quickstart-substrate-remote.md for lab setup.\n' \
+		printf 'Cannot read Secret %s in %s on kind-%s. See README.md for Kind setup.\n' \
 			"$secret" "$SERVICE_NS" "$KIND_CLUSTER" >&2
 		exit 1
 	fi
@@ -93,8 +93,8 @@ if [[ -n $KIND_IMAGE_REGISTRY ]]; then
 		echo "Missing required tool: crane" >&2
 		exit 1
 	}
-	adapter_ref="$KIND_IMAGE_REGISTRY/n8n-ci/substrate-adapter:poc"
-	runner_ref="$KIND_IMAGE_REGISTRY/n8n-ci/runner-remote:poc"
+	adapter_ref="$KIND_IMAGE_REGISTRY/n8n-ci/substrate-adapter:kind"
+	runner_ref="$KIND_IMAGE_REGISTRY/n8n-ci/runner-remote:kind"
 	docker tag "$ADAPTER_IMAGE" "$adapter_ref"
 	docker tag "$RUNNER_IMAGE" "$runner_ref"
 	docker push "$adapter_ref"

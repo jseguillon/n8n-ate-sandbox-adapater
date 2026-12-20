@@ -1,8 +1,24 @@
 # Agent Substrate adapter for n8n Sandbox Service
 
-This experimental Go adapter implements the remote workspace lifecycle over authenticated gRPC. Each workspace maps to one Actor. The remote runner sends HTTPS requests directly to the ATE router with its projected client certificate and the adapter's `ate-target-actor` header. The adapter has no workspace HTTP listener.
+This Go adapter implements the remote workspace lifecycle over authenticated gRPC. Each workspace maps to one Actor. The remote runner sends HTTPS requests directly to the ATE router with its projected client certificate and the adapter's `ate-target-actor` header. The adapter has no workspace HTTP listener.
 
-## Local Kind lab
+## Use the adapter with an existing cluster
+
+Use a Sandbox Service remote runner with daemon mTLS and start/stop support. See [the tested revision](sandbox-service.rev) and [the checkout script](scripts/checkout-service.sh) for the exact protocol version.
+
+Pull the adapter from a successful main build using the full Git commit SHA of that run.
+
+```sh
+export ADAPTER_IMAGE="ghcr.io/jseguillon/n8n-ate-sandbox-adapater:${COMMIT_SHA:?Set COMMIT_SHA to the published revision}"
+docker pull "$ADAPTER_IMAGE"
+```
+
+1. Provision an ATE WorkerPool and Atespace. Configure the [access policy](docs/examples/substrate-remote/access-policy.yaml) for the adapter ServiceAccount.
+2. Create the [ActorTemplate](docs/examples/substrate-remote/actor-template.yaml) with the worker selector and the same workspace image digest used by the runner. Wait for its golden tag.
+3. Configure the [adapter and runner workloads](docs/examples/substrate-remote/workloads.yaml) with the identities, Secrets and resource limits described below. Set the adapter image to the published revision. The examples use shell variable substitution.
+4. Connect the runner to your Sandbox Service API. The [example API manifest](docs/examples/substrate-remote/sandbox-api.yaml) uses `SANDBOX_API_IMAGE` and expects API configuration and TLS Secrets.
+
+## Try the full stack on Kind
 
 Use a Linux Docker host with Go 1.27.5, Git, Make, Kind, kubectl, crane, jq or gojq, envsubst, OpenSSL, Python 3 and curl. Allow privileged Kind nodes and reserve ports 5001 and 18080. The script builds the sandbox, API, remote runner and adapter. It installs ATE v1.0.1 and stock n8n 3.5.4.
 
@@ -13,7 +29,7 @@ make test
 
 The script uses the sibling n8n-sandbox-service-substrate checkout at the commit in sandbox-service.rev. Set SERVICE_DIR to select another checkout. Without a checkout it reconstructs the pinned merge from the two public parent commits and checks the Git tree.
 
-The workspace image preinstalls workflow SDK 1.5.2 for n8n 3.5.4. When updating n8n, match its SDK version in Dockerfile.workspace. The smoke test installs the deployed Assistant manifest in an offline Actor, writes different files in two isolated workspaces, streams execution output, waits for an idle suspend and verifies the Actor UID and file after resume. It deletes its workspaces. A repeat run on a complete lab reuses the platform, API and workspace image and rebuilds the adapter and runner. Restarting the runner can delete its old workspaces.
+The workspace image preinstalls workflow SDK 1.5.2 for n8n 3.5.4. When updating n8n, match its SDK version in Dockerfile.workspace. The smoke test installs the deployed Assistant manifest in an offline Actor, writes different files in two isolated workspaces, streams execution output, waits for an idle suspend and verifies the Actor UID and file after resume. It deletes its workspaces. A repeat run on an existing Kind deployment reuses the platform, API and workspace image and rebuilds the adapter and runner. Restarting the runner can delete its old workspaces.
 
 Open http://localhost:5678 after running these commands in a separate shell.
 
@@ -25,7 +41,7 @@ kubectl -n sandbox-system port-forward deployment/n8n 5678:5678
 
 Use `kubectl -n sandbox-system get pods` and `kubectl -n sandbox-system logs sts/substrate-remote-runner` to diagnose registration. For failed creates check the adapter logs, the WorkerPool in sandbox-workers, the template image digest and the router client identity. For an incomplete install inspect the cluster before removing it and retrying.
 
-To discard the lab and its data, run `kind delete cluster --name n8n-ate` and `docker rm -f n8n-ate-registry`. The n8n database is ephemeral.
+To remove the Kind cluster and its data, run `kind delete cluster --name n8n-ate` and `docker rm -f n8n-ate-registry`. The n8n database is ephemeral.
 
 ## Deployment contract
 

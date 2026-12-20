@@ -82,7 +82,7 @@ jobs:
         run: |
           set -euo pipefail
           source=localhost:5001/n8n-ci/substrate-adapter
-          digest=$(crane digest "$source:poc")
+          digest=$(crane digest "$source:kind")
           image=ghcr.io/jseguillon/n8n-ate-sandbox-adapater
           printf '%s' "$GH_TOKEN" | crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           crane copy "$source@$digest" "$image:$GITHUB_SHA"

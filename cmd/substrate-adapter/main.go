@@ -1,4 +1,4 @@
-// Command substrate-adapter serves a single-runner, offline Agent Substrate POC.
+// Command substrate-adapter manages Agent Substrate workspaces for one remote runner.
 package main
 
 import (

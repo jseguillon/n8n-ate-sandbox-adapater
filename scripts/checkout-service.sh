@@ -11,7 +11,7 @@ if git cat-file -e "$rev^{commit}" 2>/dev/null; then
 fi
 git checkout --detach 08228c15aeeced2e84f87b1d478f17215965e06a
 git fetch https://github.com/n8n-io/n8n-sandbox-service.git 65a48f56f852ba75f69a54945074b780ffc8c2eb
-git -c user.name=lab -c user.email=lab@example.invalid merge --no-commit FETCH_HEAD || {
+git -c user.name=bootstrap -c user.email=bootstrap@example.invalid merge --no-commit FETCH_HEAD || {
 	[[ $(git diff --name-only --diff-filter=U) == docs/configuration.md ]]
 	sed -i '/^<<<<<<< /d; /^=======$/s/.*//; /^>>>>>>> /d' docs/configuration.md
 	git add docs/configuration.md

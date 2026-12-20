@@ -23,7 +23,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: api
-          image: "${LAB_API_IMAGE}"
+          image: "${SANDBOX_API_IMAGE}"
           imagePullPolicy: IfNotPresent
           envFrom:
             - secretRef: {name: substrate-remote-api-env}
