@@ -12,8 +12,13 @@ if [[ ${1:-} == --local ]]; then
 	local_run=true
 	shift
 fi
+fork_test=false
+if $local_run && [[ ${1:-} == --fork ]]; then
+	fork_test=true
+	shift
+fi
 if (($#)); then
-	echo "Usage: deploy-kind.sh" >&2
+	echo "Usage: e2e-substrate-remote-kind.sh [--local [--fork]]" >&2
 	exit 2
 fi
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -32,7 +37,11 @@ fi
 artifacts="${RUNNER_TEMP:-$work}/substrate-kind-diagnostics"
 mkdir -p "$artifacts"
 export KUBECONFIG="$work/kubeconfig"
-if $local_run; then
+if $fork_test; then
+	export KIND_CLUSTER=n8n-ate-fork
+	api_port=18082
+	worker_count=${ATE_WORKER_COUNT:-1}
+elif $local_run; then
 	export KIND_CLUSTER=n8n-ate-helm
 	api_port=18081
 	worker_count=${ATE_WORKER_COUNT:-3}
@@ -182,6 +191,7 @@ echo '::endgroup::'
 
 echo '::group::Build the workspace image and create Sandbox Service secrets'
 image="localhost:5001/n8n-helm/workspace:smoke"
+if $fork_test; then image="localhost:5001/n8n-fork/workspace:smoke"; fi
 docker build -f Dockerfile.workspace -t "$image" .
 docker push "$image"
 export SANDBOX_IMAGE
@@ -368,3 +378,7 @@ check_file read-right-after-resume "$right" "$right_marker"
 
 echo 'PASS: isolated workspace routing, streamed exec, suspend/resume with the same Actor and file.'
 echo '::endgroup::'
+
+if $fork_test; then
+	kubectl --context "$context" -n "$SERVICE_NS" exec -i deployment/n8n-main -- node <scripts/test-agent-fork.cjs
+fi
