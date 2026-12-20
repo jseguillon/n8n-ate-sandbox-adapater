@@ -113,6 +113,13 @@ func newTestWorkspace(t *testing.T) (*Server, *memoryControl, *pb.CreateSandboxR
 func TestWorkspaceLifecycle(t *testing.T) {
 	ctx := t.Context()
 	adapter, fake, request := newTestWorkspace(t)
+	metrics := adapter.EnableMetrics()
+	golden := fake.template.Status.GoldenSnapshotStatus
+	golden.ErrorMessage = "build failed"
+	if _, err := adapter.GetInfo(ctx, &pb.GetInfoRequest{}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatal(err)
+	}
+	golden.ErrorMessage = ""
 	id := request.SandboxId
 	var err error
 	request.BlockedCidrs = []string{"1.2.3.4/32"}
@@ -186,6 +193,16 @@ func TestWorkspaceLifecycle(t *testing.T) {
 			t.Fatal("Actor was not deleted")
 		}
 	}
+	checkMetrics(t, metrics,
+		`sandbox_adapter_rejections_total{reason="template"} 1`,
+		`sandbox_adapter_rejections_total{reason="egress_request"} 2`,
+		`sandbox_adapter_rejections_total{reason="resources"} 1`,
+		`sandbox_adapter_rejections_total{reason="policy_drift"} 2`,
+		`sandbox_adapter_rejections_total{reason="egress_change"} 2`,
+		`sandbox_adapter_workspace_bindings_total{egress="none",origin="existing"} 1`,
+		`sandbox_adapter_workspace_bindings_total{egress="none",origin="new"} 1`,
+		`sandbox_adapter_workspace_bindings_total{egress="public",origin="existing"} 1`,
+		`sandbox_adapter_workspace_bindings_total{egress="public",origin="new"} 1`)
 }
 
 func TestTemplateMigration(t *testing.T) {
