@@ -41,3 +41,7 @@ podAnnotations: {}
 nodeSelector: {}
 tolerations: []
 affinity: {}
+
+# Private HTTP scrape endpoint on port 9092.
+metrics:
+  enabled: false

@@ -65,5 +65,6 @@ func (s *Server) checkPolicy(ctx context.Context, ref *ate.ObjectRef) error {
 	if slices.EqualFunc(actual, rules, equal) {
 		return nil
 	}
+	s.metrics.reject("policy_drift")
 	return status.Error(codes.FailedPrecondition, "Actor egress policy differs from workspace mode")
 }
