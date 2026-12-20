@@ -29,7 +29,8 @@ type Server struct {
 	control                                                     ate.ControlClient
 	space, template, previousTemplate, runnerID, prefix, router string
 	capacity                                                    int32
-	mutations                                                   sync.Mutex
+	mutationsByID                                               sync.Map // Sandbox UUID to completion channel.
+	admission                                                   chan struct{}
 }
 
 // New binds a server to one runner and one template.
@@ -41,7 +42,7 @@ func New(control ate.ControlClient, space, template, runnerID, router string, ca
 		return nil, fmt.Errorf("invalid Atespace, template, runner ID, router origin or capacity")
 	}
 	prefix := actorPrefix(space, template, runnerID)
-	return &Server{control: control, space: space, template: template, runnerID: runnerID, prefix: prefix, router: strings.TrimSuffix(router, "/"), capacity: capacity}, nil
+	return &Server{control: control, space: space, template: template, runnerID: runnerID, prefix: prefix, router: strings.TrimSuffix(router, "/"), capacity: capacity, admission: make(chan struct{}, 1)}, nil
 }
 
 // MigrateTemplate keeps the original Actor names during a template change.
@@ -188,11 +189,11 @@ func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxReq
 	if err != nil {
 		return nil, err
 	}
-	s.mutations.Lock()
-	defer s.mutations.Unlock()
-	if err = ctx.Err(); err != nil {
-		return nil, status.FromContextError(err).Err()
+	release, err := s.lockWorkspace(ctx, request.GetSandboxId())
+	if err != nil {
+		return nil, err
 	}
+	defer release()
 	template, err := s.getTemplate(ctx)
 	if err != nil {
 		return nil, err
@@ -208,16 +209,7 @@ func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxReq
 		return nil, status.Error(codes.FailedPrecondition, "cannot change workspace egress")
 	}
 	if status.Code(err) == codes.NotFound {
-		existing, listErr := s.ListSandboxes(ctx, &pb.ListSandboxesRequest{})
-		if listErr != nil {
-			return nil, listErr
-		}
-		if len(existing.GetSandboxes()) >= int(s.capacity) {
-			return nil, capacityError()
-		}
-		actor, err = s.control.CreateActor(ctx, &ate.CreateActorRequest{Actor: &ate.Actor{
-			Metadata: &ate.ResourceMetadata{Atespace: s.space, Name: ref.GetName()}, ActorTemplate: s.templateRef(),
-		}})
+		actor, err = s.createWithinCapacity(ctx, ref)
 	}
 	if err != nil {
 		return nil, err
@@ -282,12 +274,15 @@ func (s *Server) GetSandbox(ctx context.Context, request *pb.GetSandboxRequest) 
 
 // StopSandbox waits for durable storage when it checkpoints a running Actor.
 func (s *Server) StopSandbox(ctx context.Context, request *pb.StopSandboxRequest) (*pb.StopSandboxResponse, error) {
-	s.mutations.Lock()
-	defer s.mutations.Unlock()
 	ref, err := s.ref(request.GetSandboxId())
 	if err != nil {
 		return nil, err
 	}
+	release, err := s.lockWorkspace(ctx, request.GetSandboxId())
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	actor, ref, err := s.lookup(ctx, ref)
 	if err != nil {
 		return nil, err
@@ -310,12 +305,15 @@ func (s *Server) StopSandbox(ctx context.Context, request *pb.StopSandboxRequest
 
 // StartSandbox resumes a stopped Actor without claiming process restoration.
 func (s *Server) StartSandbox(ctx context.Context, request *pb.StartSandboxRequest) (*pb.StartSandboxResponse, error) {
-	s.mutations.Lock()
-	defer s.mutations.Unlock()
 	ref, err := s.ref(request.GetSandboxId())
 	if err != nil {
 		return nil, err
 	}
+	release, err := s.lockWorkspace(ctx, request.GetSandboxId())
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	actor, ref, err := s.lookup(ctx, ref)
 	if err != nil {
 		return nil, err
@@ -342,12 +340,15 @@ func (s *Server) StartSandbox(ctx context.Context, request *pb.StartSandboxReque
 
 // DeleteSandbox supplies the observed UID to avoid deleting a replacement.
 func (s *Server) DeleteSandbox(ctx context.Context, request *pb.DeleteSandboxRequest) (*pb.DeleteSandboxResponse, error) {
-	s.mutations.Lock()
-	defer s.mutations.Unlock()
 	ref, err := s.ref(request.GetSandboxId())
 	if err != nil {
 		return nil, err
 	}
+	release, err := s.lockWorkspace(ctx, request.GetSandboxId())
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	actor, ref, err := s.lookup(ctx, ref)
 	if status.Code(err) == codes.NotFound {
 		return &pb.DeleteSandboxResponse{}, nil
