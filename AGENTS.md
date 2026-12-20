@@ -1,0 +1,28 @@
+# Working on the Agent Substrate adapter
+
+## Repository boundaries
+
+This repository ships the Go gRPC adapter for the n8n Sandbox Service remote runtime. Each general workspace maps to an ATE Actor. The adapter handles lifecycle operations. The runner sends workspace HTTP traffic directly to the ATE router over mTLS using the adapter's `ate-target-actor` header. Keep the adapter out of the data path.
+
+- Keep stock n8n and Sandbox Service unchanged unless the user explicitly requests changes there. The sibling service checkout is `../n8n-sandbox-service-substrate`. Its integration branch merges daemon mTLS with upstream PRs 524 and 525. Check `sandbox-service.rev` and `scripts/checkout-service.sh` before updating dependencies.
+- The module path and GitHub repository really use the spelling `n8n-ate-sandbox-adapater`. The GHCR image uses the same spelling.
+- Keep the user's local `LIMITATIONS.md` untracked unless explicitly asked to commit it. Check `git status` before editing or staging. Preserve unrelated work and never stage credentials, kubeconfigs or test artifacts.
+- `cmd/substrate-adapter` loads configuration and authenticates RPCs. `internal/substrateadapter` owns the lifecycle, capacity, template checks and egress policy. The generated bindings in `internal/pb` must match the pinned remote runtime protobuf. Do not edit them by hand.
+
+## Runtime invariants
+
+- Validate the runner ID, Atespace, template, image digest and Actor ownership. Keep operations retry-safe. Changing the template name changes the Actor prefix. Follow the README migration instructions for existing workspaces.
+- Require a ready golden ROOTFS snapshot before advertising readiness or creating workspaces. Suspend running Actors synchronously. Resume guarantees files only. The router uses port 80, so the template drops all capabilities and adds only NET_BIND_SERVICE.
+- Match CPU and memory to the template. The adapter accepts the runner's default 256 PID request without per-Actor enforcement. There is no PID policy flag or trusted-environment startup flag.
+- `SUBSTRATE_EGRESS_POLICY=reject` is the default. The Kind example uses `force-offline` so public requests can run locally with an empty Actor egress policy. Never infer actual Internet access from the API's reported value. Preserve strict offline behavior for `none`. Treat policy changes as workspace identity changes.
+- In n8n 3.5.4, Assistant defaults to public through the shared client. Agents separately resolves `N8N_AGENTS_AI_SANDBOX_EGRESS_POLICY` and `sandboxEgress`. Check the deployed version before assuming these paths behave alike.
+- Keep the official base image pinned by digest in `Dockerfile.workspace`. Match the installed SDK to the stock Assistant manifest (1.5.2 for n8n 3.5.4). A version mismatch can leave npm retrying offline. Use the same derived image digest in the template and runner.
+
+## Validation and deployment
+
+- Run `make test` (Go tests and vet), `gofmt -l cmd internal` and `golangci-lint run ./...` for Go changes. Run `make shell-fmt` and `make shell-lint` after shell edits. Validate Actions changes with `actionlint`. Review the diff for ownership, credential exposure and network-policy regressions.
+- See README.md for fresh Kind installation. Use an explicit kubeconfig from `kind get kubeconfig --name n8n-ate` and namespace `sandbox-system`. Do not touch the separate `substrate-remote` cluster. Never print Secret values or chat content.
+- Check for existing sessions before rerunning deployment scripts. Runner restart or shutdown can delete even suspended workspaces. The example n8n database is ephemeral. Prefer an adapter-only rollout when possible. Obtain approval before discarding user data.
+- For HTTP 503 with no eligible runner, check `GET /admin/runners`. Suspended workspaces count toward the 16 slots. For ATE capacity errors, check WorkerPool `ci-n8n-workspaces` in `sandbox-workers`. Worker resources limit simultaneously running Actors. Local Kind defaults to three workers and CI uses one.
+- Verify workspace creation, the Assistant manifest install offline, streamed commands, isolation, same-Actor suspend/resume and cleanup. Delete only workspaces created for the test. Report separately what was tested through the API and through the Assistant UI.
+- GitHub Actions runs **Go checks**, then **Kind tests**. A separate reusable **Publish adapter** workflow publishes only the tested adapter from successful main runs to GHCR, tagged with the commit SHA. Keep package write permission confined to publication. Check the run and digest before claiming publication.

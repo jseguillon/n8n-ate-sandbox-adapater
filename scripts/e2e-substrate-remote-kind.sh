@@ -28,9 +28,15 @@ mkdir -p "$artifacts"
 export KUBECONFIG="$work/kubeconfig"
 if [[ ${1:-} == --local ]]; then
 	export KIND_CLUSTER=n8n-ate
+	worker_count=${ATE_WORKER_COUNT:-3}
 else
+	worker_count=1
 	export KIND_CLUSTER="n8n-remote-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 fi
+[[ $worker_count =~ ^[1-9][0-9]*$ ]] || {
+	echo "ATE_WORKER_COUNT must be a positive integer" >&2
+	exit 1
+}
 export SERVICE_NS=sandbox-system ATESPACE=ci-workspaces ACTOR_TEMPLATE=ci-golden-rootfs ATE_WORKLOAD=ci-n8n-workspaces
 export ATE_API_ENDPOINT=api.ate-system.svc:443 ATE_TOKEN_AUDIENCE=api.ate-system.svc
 export ROUTER_ORIGIN=https://atenet-router.ate-system.svc:443
@@ -124,6 +130,7 @@ if kind get clusters | grep -Fxq "$KIND_CLUSTER"; then
 	kind get kubeconfig --name "$KIND_CLUSTER" >"$KUBECONFIG"
 	k -n "$SERVICE_NS" get secret api-ci-env >/dev/null
 	api_key=$(k -n "$SERVICE_NS" get secret api-ci-env -o jsonpath='{.data.SANDBOX_API_KEYS}' | base64 -d)
+	ACTOR_TEMPLATE=$(k -n "$SERVICE_NS" get deployment substrate-remote-adapter -o json | jq -er '.spec.template.spec.containers[0].env[] | select(.name=="SUBSTRATE_ACTOR_TEMPLATE") | .value')
 	export SANDBOX_IMAGE
 	SANDBOX_IMAGE=$(k -n "$SERVICE_NS" get sts substrate-remote-runner -o json | jq -r '.spec.template.spec.containers[0].env[] | select(.name|endswith("_IMAGE")) | .value' | head -1)
 	git clone -q --depth 1 --branch "$ate_version" https://github.com/agent-substrate/substrate.git "$work/substrate"
@@ -160,7 +167,7 @@ metadata:
   name: $ATE_WORKLOAD
   labels: {workload: $ATE_WORKLOAD}
 spec:
-  replicas: 1
+  replicas: $worker_count
   workerImage: $ate_images/ateworker-gvisor:$ate_version@$worker_digest
   sandboxClasses:
     - {name: gvisor}
@@ -269,7 +276,7 @@ YAML
 
 	worker_ready() {
 		ate get workers --namespace "$worker_ns" --selector "workload=$ATE_WORKLOAD" -o json |
-			jq -e 'any(.workers[]?; .status.state == "WORKER_STATE_ACTIVE")' >/dev/null
+			jq -e --argjson count "$worker_count" '[.workers[]? | select(.status.state == "WORKER_STATE_ACTIVE")] | length >= $count' >/dev/null
 	}
 	wait_for 'gVisor worker' 240 worker_ready
 fi
