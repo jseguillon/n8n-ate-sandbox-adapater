@@ -20,7 +20,7 @@ docker pull "$ADAPTER_IMAGE"
 
 ## Try the full stack on Kind
 
-Use a Linux Docker host with Go 1.27.5, Git, Make, Kind, kubectl, crane, jq or gojq, envsubst, OpenSSL, Python 3 and curl. Allow privileged Kind nodes and reserve ports 5001 and 18080. The script builds the sandbox, API, remote runner and adapter. It installs ATE v1.0.1 and stock n8n 3.5.4.
+Use a Linux Docker host with Go 1.27.5, Git, Make, Kind, kubectl, crane, jq or gojq, envsubst, OpenSSL, Python 3 and curl. Allow privileged Kind nodes and reserve ports 5001 and 18080. The script builds the API and remote runner from the service checkout and the adapter and workspace from this repository. It installs ATE v1.0.1 and stock n8n 3.5.4.
 
 ```sh
 make test
@@ -29,7 +29,9 @@ make test
 
 The script uses the sibling n8n-sandbox-service-substrate checkout at the commit in sandbox-service.rev. Set SERVICE_DIR to select another checkout. Without a checkout it reconstructs the pinned merge from the two public parent commits and checks the Git tree.
 
-The workspace image preinstalls workflow SDK 1.5.2 for n8n 3.5.4. When updating n8n, match its SDK version in Dockerfile.workspace. The smoke test installs the deployed Assistant manifest in an offline Actor, writes different files in two isolated workspaces, streams execution output, waits for an idle suspend and verifies the Actor UID and file after resume. It deletes its workspaces. A repeat run on an existing Kind deployment reuses the platform, API and workspace image and rebuilds the adapter and runner. Restarting the runner can delete its old workspaces.
+[Dockerfile.workspace](Dockerfile.workspace) pins the official n8n sandbox image by digest and installs workflow SDK 1.5.2 for n8n 3.5.4. Match the SDK version when updating n8n. On a fresh install the script pushes the derived image to the Kind registry and passes its digest as `SANDBOX_IMAGE` to both the ActorTemplate and the runner. If you call `deploy-substrate-remote-kind.sh` directly, supply that same digest-pinned image reference.
+
+The smoke test installs the deployed Assistant manifest in an offline Actor, writes different files in two isolated workspaces, streams execution output, waits for an idle suspend and verifies the Actor UID and file after resume. It deletes its workspaces. A repeat run on an existing Kind deployment reuses the platform, API and workspace image and rebuilds the adapter and runner. Restarting the runner can delete its old workspaces.
 
 Open http://localhost:5678 after running these commands in a separate shell.
 
@@ -47,6 +49,10 @@ To remove the Kind cluster and its data, run `kind delete cluster --name n8n-ate
 
 Use docs/examples/substrate-remote/workloads.yaml for the runner and adapter settings. Give the adapter ServiceAccount editor access only in its own Atespace. Mount the ATE API trust bundle and projected token, a gRPC server certificate and the shared adapter token. Allow only the runner identity at router ingress. Match runner ID, CPU, memory and image digest to the adapter and template. The generated Go bindings in internal/pb come from the pinned service protocol.
 
+## Workspace capacity
+
+The Kind example allows 16 workspaces. Suspended workspaces still count toward this limit. If n8n reports no available runners, check `GET /admin/runners` for `capacity_used` and `capacity_total`. Adjust `SUBSTRATE_ADAPTER_CAPACITY` on the adapter to change the limit without restarting the runner. Worker resources determine how many workspaces can run concurrently.
+
 ## Golden ROOTFS snapshots
 
 The adapter requires a ROOTFS ActorTemplate with a ready golden snapshot tag. The Kind installer waits up to five minutes for the template controller. A missing tag makes the adapter temporarily unavailable. A failed build or disabled golden snapshots prevent readiness. Individual workspace suspensions still use synchronous durability.
@@ -61,4 +67,4 @@ The router uses port 80 and the ActorTemplate adds `NET_BIND_SERVICE`. Suspendin
 
 ## GitHub Actions
 
-Push to main or dispatch the workflow to run Go checks and disposable Kind tests. Successful runs on main publish only the tested adapter as `ghcr.io/jseguillon/n8n-ate-sandbox-adapater:<commit-sha>`. The workflow verifies the published digest. Enable package write access for GitHub Actions.
+Push to main or dispatch the workflow to run Go checks and disposable Kind tests. After **Go checks** and **Kind tests** succeed on main, the separate **Publish adapter** workflow publishes only the tested adapter as `ghcr.io/jseguillon/n8n-ate-sandbox-adapater:<commit-sha>`. The workflow verifies the published digest. Enable package write access for GitHub Actions.

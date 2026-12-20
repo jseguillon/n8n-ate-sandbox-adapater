@@ -1,4 +1,4 @@
-name: Substrate remote on Kind
+name: Test and publish the Agent Substrate adapter
 
 on:
   workflow_dispatch:
@@ -14,7 +14,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  focused:
+  go-checks:
+    name: Go checks
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -24,16 +25,14 @@ jobs:
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6
         with:
           go-version-file: go.mod
-      - name: Validate scripts and test the changed Go packages
+      - name: Check shell syntax and run Go tests and vet
         run: |
           for script in scripts/*.sh; do bash -n "$script"; done
           make test
-  smoke:
-    needs: focused
+  kind-tests:
+    name: Kind tests
+    needs: go-checks
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -47,20 +46,20 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends gettext-base jq
           go install sigs.k8s.io/kind@v0.31.0
-          go install github.com/google/go-containerregistry/cmd/crane@v0.20.7
-      - name: Smoke-test two real workspace routes on ephemeral Kind
-        id: kind-smoke
+          go install github.com/google/go-containerregistry/cmd/crane@v0.22.1
+      - name: Test workspace routing, capacity and resume
+        id: kind-test
         run: ./scripts/e2e-substrate-remote-kind.sh
-      - name: Summarize the Kind smoke test
+      - name: Summarize the Kind tests
         if: ${{ always() }}
         env:
-          SMOKE_OUTCOME: ${{ steps.kind-smoke.outcome }}
+          KIND_OUTCOME: ${{ steps.kind-test.outcome }}
         run: |
           {
             echo '### Agent Substrate remote runtime on disposable Kind'
-            printf 'Pinned Sandbox Service revision: `%s`\n\n' "$(cat sandbox-service.rev)"
-            printf 'Smoke result: **%s**\n\n' "${SMOKE_OUTCOME:-not run}"
-            summary="$RUNNER_TEMP/substrate-kind-checks.txt"
+            printf 'Pinned Sandbox Service revision: %s\n\n' "$(cat sandbox-service.rev)"
+            printf 'Kind result: %s\n\n' "${KIND_OUTCOME:-not run}"
+            summary="$RUNNER_TEMP/substrate-kind-diagnostics/steps.txt"
             if [[ -s $summary ]]; then
               sed 's/^/- /' "$summary"
             fi
@@ -75,16 +74,29 @@ jobs:
           path: ${{ runner.temp }}/substrate-kind-diagnostics
           retention-days: 7
           if-no-files-found: warn
-      - name: Publish the tested adapter to GHCR
-        if: success() && github.ref == 'refs/heads/main' && github.repository == 'jseguillon/n8n-ate-sandbox-adapater'
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Export the tested adapter
+        if: github.ref == 'refs/heads/main' && github.repository == 'jseguillon/n8n-ate-sandbox-adapater'
         run: |
-          set -euo pipefail
           source=localhost:5001/n8n-ci/substrate-adapter
+          mkdir -p "$RUNNER_TEMP/tested"
           digest=$(crane digest "$source:kind")
-          image=ghcr.io/jseguillon/n8n-ate-sandbox-adapater
-          printf '%s' "$GH_TOKEN" | crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          crane copy "$source@$digest" "$image:$GITHUB_SHA"
-          test "$(crane digest "$image:$GITHUB_SHA")" = "$digest"
-          echo "Published $image@$digest" >> "$GITHUB_STEP_SUMMARY"
+          echo "$digest" > "$RUNNER_TEMP/tested/digest"
+          crane pull --format=oci "$source@$digest" "$RUNNER_TEMP/tested/adapter"
+      - name: Upload the tested adapter
+        if: github.ref == 'refs/heads/main' && github.repository == 'jseguillon/n8n-ate-sandbox-adapater'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tested-adapter
+          path: ${{ runner.temp }}/tested
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    name: Publish adapter
+    needs: kind-tests
+    if: success() && github.ref == 'refs/heads/main' && github.repository == 'jseguillon/n8n-ate-sandbox-adapater'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/publish-adapter.yml

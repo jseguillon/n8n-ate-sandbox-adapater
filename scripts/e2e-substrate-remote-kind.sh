@@ -174,9 +174,8 @@ YAML
 	envsubst <docs/examples/substrate-remote/access-policy.yaml | ate create access-policy --atespace "$ATESPACE" --filename -
 	echo '::endgroup::'
 
-	echo '::group::Build the stock daemon and deploy the sandbox API'
+	echo '::group::Build the workspace image and deploy the sandbox API'
 	image="$KIND_IMAGE_REGISTRY/n8n-ci/workspace:smoke"
-	docker build -f "$SERVICE_DIR/Dockerfile.sandbox" -t n8n-ate-workspace-base:local "$SERVICE_DIR"
 	docker build -f Dockerfile.workspace -t "$image" .
 	docker push "$image"
 	export SANDBOX_IMAGE
@@ -388,6 +387,11 @@ left_suspended() {
 }
 wait_for 'left workspace SUSPENDED via the sandbox idle sweeper' 120 left_suspended
 echo 'PASS: original Actor reached SUSPENDED'
+# Suspended workspaces still count against the runner limit.
+third=$(create third public)
+request exec-third -H 'Content-Type: application/json' --data '{"command":"ls","timeout_ms":10000}' "$api_url/sandboxes/$third/executions"
+jq -es 'any(.[]; .type == "exit" and .exit_code == 0)' "$artifacts/exec-third.log" >/dev/null
+api -X DELETE "$api_url/sandboxes/$third" >/dev/null
 check_file read-left-after-resume "$left" "$left_marker"
 actor >"$artifacts/actor-after-resume.json"
 jq -e --arg uid "$left_uid" '.metadata.uid == $uid and .status.state == "ACTOR_STATE_RUNNING"' "$artifacts/actor-after-resume.json" >/dev/null ||

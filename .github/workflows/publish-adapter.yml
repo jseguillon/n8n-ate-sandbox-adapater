@@ -1,0 +1,36 @@
+name: Publish adapter
+
+on:
+  workflow_call:
+
+jobs:
+  ghcr:
+    name: GHCR
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Download the image from Kind tests
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: tested-adapter
+          path: ${{ runner.temp }}/tested
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Install crane
+        run: go install github.com/google/go-containerregistry/cmd/crane@v0.22.1
+      - name: Publish the adapter and verify its digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          digest=$(cat "$RUNNER_TEMP/tested/digest")
+          image=ghcr.io/jseguillon/n8n-ate-sandbox-adapater
+          printf '%s' "$GH_TOKEN" | crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          crane push "$RUNNER_TEMP/tested/adapter" "$image:$GITHUB_SHA"
+          test "$(crane digest "$image:$GITHUB_SHA")" = "$digest"
+          echo "Published $image@$digest" >> "$GITHUB_STEP_SUMMARY"

@@ -45,7 +45,7 @@ spec:
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
           env:
-            - {name: SUBSTRATE_ADAPTER_CAPACITY, value: "2"}
+            - {name: SUBSTRATE_ADAPTER_CAPACITY, value: "16"}
             - {name: SUBSTRATE_ADAPTER_RUNNER_ID, value: "${RUNNER_ID}"}
             - {name: SUBSTRATE_EGRESS_POLICY, value: "force-offline"}
             - {name: SUBSTRATE_ATESPACE, value: "${ATESPACE}"}
@@ -117,7 +117,7 @@ spec:
           env:
             - {name: SANDBOX_RUNNER_ID, value: "${RUNNER_ID}"}
             - {name: SANDBOX_RUNNER_SANDBOX_KINDS, value: general}
-            - {name: SANDBOX_RUNNER_CAPACITY_TOTAL, value: "2"}
+            - {name: SANDBOX_RUNNER_CAPACITY_TOTAL, value: "16"}
             - {name: SANDBOX_RUNNER_DEFAULT_CPU_PERCENT, value: "100"}
             - {name: SANDBOX_RUNNER_DEFAULT_MEMORY_MB, value: "512"}
             - {name: SANDBOX_RUNNER_HTTP_BASE_URL, value: "https://substrate-remote-runner-0.substrate-remote-runner.${SERVICE_NS}.svc:8080"}
