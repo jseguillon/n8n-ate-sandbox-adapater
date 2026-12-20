@@ -14,14 +14,20 @@ if [[ ${1:-} == --local ]]; then
 fi
 export deploy_mode=manifest
 api_port=18080
+registry_port=5001
+registry_name=n8n-ate-registry
+fork_test=false
 export image_path=n8n-ci
 if [[ ${1:-} == --helm ]]; then
 	deploy_mode=helm
 	shift
 	helm lint --strict "$(dirname "$0")/../charts/substrate-adapter"
+elif $local_run && [[ ${1:-} == --fork ]]; then
+	fork_test=true
+	shift
 fi
 if (($#)); then
-	echo "Usage: deploy-kind.sh [--helm]" >&2
+	echo "Usage: deploy-kind.sh [--helm | --fork]" >&2
 	exit 2
 fi
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -48,7 +54,13 @@ fi
 artifacts="${RUNNER_TEMP:-$work}/substrate-kind-diagnostics"
 mkdir -p "$artifacts"
 export KUBECONFIG="$work/kubeconfig"
-if $local_run; then
+if $fork_test; then
+	export KIND_CLUSTER=n8n-ate-fork
+	registry_port=5002
+	registry_name=n8n-ate-fork-registry
+	api_port=18082
+	worker_count=${ATE_WORKER_COUNT:-1}
+elif $local_run; then
 	export KIND_CLUSTER=n8n-ate
 	if [[ $deploy_mode == helm ]]; then
 		KIND_CLUSTER=n8n-ate-helm
@@ -68,7 +80,7 @@ export SERVICE_NS=sandbox-system ATESPACE=ci-workspaces ACTOR_TEMPLATE=ci-golden
 export ATE_API_ENDPOINT=api.ate-system.svc:443 ATE_TOKEN_AUDIENCE=api.ate-system.svc
 export ROUTER_ORIGIN=https://atenet-router.ate-system.svc:443
 export RUNNER_REGISTRATION_SECRET=runner-ci-registration RUNNER_TLS_SECRET=runner-ci-tls
-export RUNNER_ID=substrate-remote-runner-0 KIND_IMAGE_REGISTRY=localhost:5001
+export RUNNER_ID=substrate-remote-runner-0 KIND_IMAGE_REGISTRY=localhost:$registry_port
 ate_version=v1.0.1
 ate_images=ghcr.io/agent-substrate/substrate
 worker_ns=sandbox-workers
@@ -158,9 +170,14 @@ if grep -Fxq "$KIND_CLUSTER" <<<"$kind_clusters"; then
 	kind get kubeconfig --name "$KIND_CLUSTER" >"$KUBECONFIG"
 	k -n "$SERVICE_NS" get secret api-ci-env >/dev/null
 	api_key=$(k -n "$SERVICE_NS" get secret api-ci-env -o jsonpath='{.data.SANDBOX_API_KEYS}' | base64 -d)
-	ACTOR_TEMPLATE=$(k -n "$SERVICE_NS" get deployment substrate-remote-adapter -o json | jq -er '.spec.template.spec.containers[0].env[] | select(.name=="SUBSTRATE_ACTOR_TEMPLATE") | .value')
-	export SANDBOX_IMAGE
-	SANDBOX_IMAGE=$(k -n "$SERVICE_NS" get sts substrate-remote-runner -o json | jq -r '.spec.template.spec.containers[0].env[] | select(.name|endswith("_IMAGE")) | .value' | head -1)
+	if [[ $KIND_CLUSTER == n8n-ate-fork ]]; then
+		export SANDBOX_IMAGE
+		SANDBOX_IMAGE="$KIND_IMAGE_REGISTRY/n8n-ci/workspace:smoke@$(crane digest "$KIND_IMAGE_REGISTRY/n8n-ci/workspace:smoke")"
+	else
+		ACTOR_TEMPLATE=$(k -n "$SERVICE_NS" get deployment substrate-remote-adapter -o json | jq -er '.spec.template.spec.containers[0].env[] | select(.name=="SUBSTRATE_ACTOR_TEMPLATE") | .value')
+		export SANDBOX_IMAGE
+		SANDBOX_IMAGE=$(k -n "$SERVICE_NS" get sts substrate-remote-runner -o json | jq -r '.spec.template.spec.containers[0].env[] | select(.name|endswith("_IMAGE")) | .value' | head -1)
+	fi
 	git clone -q --depth 1 --branch "$ate_version" https://github.com/agent-substrate/substrate.git "$work/substrate"
 	(cd "$work/substrate" && go build -o "$work/kubectl-ate" ./cmd/kubectl-ate)
 else
@@ -172,12 +189,17 @@ else
 			echo "Existing kind-registry conflicts with ATE" >&2
 			exit 1
 		fi
-		if docker inspect n8n-ate-registry >/dev/null 2>&1 && ! docker port n8n-ate-registry 5000/tcp | grep -Fxq '127.0.0.1:5001'; then
-			echo 'Existing n8n-ate-registry must be running on port 5001' >&2
+		if docker inspect "$registry_name" >/dev/null 2>&1 && ! docker port "$registry_name" 5000/tcp | grep -Fxq "127.0.0.1:$registry_port"; then
+			echo "Existing $registry_name must be running on port $registry_port" >&2
 			exit 1
 		fi
-		sed -i 's/reg_name="kind-registry"/reg_name="n8n-ate-registry"/;s/docker network connect "kind"/docker network connect --alias kind-registry "kind"/' hack/create-kind-cluster.sh
-		KIND_CLUSTER_NAME="$KIND_CLUSTER" KIND_REGISTRY_PORT=5001 IP_FAMILY=ipv4 bash hack/create-kind-cluster.sh
+		if [[ $KIND_CLUSTER == n8n-ate-fork ]]; then
+			sed -i 's/reg_name="kind-registry"/reg_name="n8n-ate-fork-registry"/' hack/create-kind-cluster.sh
+			sed -i 's/kind-registry:5000/n8n-ate-fork-registry:5000/g' manifests/ate-install/kind/atelet/kustomization.yaml
+		else
+			sed -i 's/reg_name="kind-registry"/reg_name="n8n-ate-registry"/;s/docker network connect "kind"/docker network connect --alias kind-registry "kind"/' hack/create-kind-cluster.sh
+		fi
+		KIND_CLUSTER_NAME="$KIND_CLUSTER" KIND_REGISTRY_PORT="$registry_port" IP_FAMILY=ipv4 bash hack/create-kind-cluster.sh
 		go build -o "$work/kubectl-ate" ./cmd/kubectl-ate
 		go run ./cmd/ate-setup --no-dev-env --kubeconfig "$KUBECONFIG" --context "$context" \
 			deploy ate-system --kind --kind-cluster-name "$KIND_CLUSTER" --namespace ate-system \
@@ -328,6 +350,9 @@ golden_ready() {
 	jq -e '.status.goldenSnapshotStatus.goldenTag.name | length > 0' <<<"$snapshot" >/dev/null
 }
 wait_for 'golden ROOTFS snapshot' 300 golden_ready
+if [[ $KIND_CLUSTER == n8n-ate-fork ]]; then
+	export FORK_TEST=true
+fi
 bash scripts/deploy-substrate-remote-kind.sh
 k -n "$SERVICE_NS" apply -f docs/n8n.yaml
 k -n "$SERVICE_NS" rollout status deployment/n8n --timeout=300s
@@ -454,3 +479,7 @@ api -X DELETE "$api_url/sandboxes/$left" >/dev/null
 api -X DELETE "$api_url/sandboxes/$right" >/dev/null
 echo 'PASS: isolated workspace routing, streamed exec, suspend/resume with the same Actor and file, and API deletion.'
 echo '::endgroup::'
+
+if [[ $KIND_CLUSTER == n8n-ate-fork ]]; then
+	k -n "$SERVICE_NS" exec -i deployment/n8n -- node <scripts/test-agent-fork.cjs
+fi

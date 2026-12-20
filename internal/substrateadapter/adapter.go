@@ -25,6 +25,8 @@ var label = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // Server is a single-runner adapter backed by a dedicated ActorTemplate.
 type Server struct {
+	publicHosts []string
+	forks       *forkAPI
 	pb.UnimplementedRemoteRuntimeServer
 	control                                                     ate.ControlClient
 	space, template, previousTemplate, runnerID, prefix, router string
@@ -41,7 +43,7 @@ func New(control ate.ControlClient, space, template, runnerID, router string, ca
 		return nil, fmt.Errorf("invalid Atespace, template, runner ID, router origin or capacity")
 	}
 	prefix := actorPrefix(space, template, runnerID)
-	return &Server{control: control, space: space, template: template, runnerID: runnerID, prefix: prefix, router: strings.TrimSuffix(router, "/"), capacity: capacity}, nil
+	return &Server{publicHosts: []string{"*"}, control: control, space: space, template: template, runnerID: runnerID, prefix: prefix, router: strings.TrimSuffix(router, "/"), capacity: capacity}, nil
 }
 
 // MigrateTemplate keeps the original Actor names during a template change.
@@ -215,8 +217,17 @@ func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxReq
 		if len(existing.GetSandboxes()) >= int(s.capacity) {
 			return nil, capacityError()
 		}
+		var tag *ate.ObjectRef
+		if s.forks != nil {
+			if src := s.peer(ref, existing); src != nil {
+				tag, err = s.checkpoint(ctx, src)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
 		actor, err = s.control.CreateActor(ctx, &ate.CreateActorRequest{Actor: &ate.Actor{
-			Metadata: &ate.ResourceMetadata{Atespace: s.space, Name: ref.GetName()}, ActorTemplate: s.templateRef(),
+			Metadata: &ate.ResourceMetadata{Atespace: s.space, Name: ref.GetName()}, ActorTemplate: s.templateRef(), SourceTag: tag,
 		}})
 	}
 	if err != nil {
@@ -227,7 +238,7 @@ func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxReq
 	}
 	err = s.checkPolicy(ctx, ref)
 	if status.Code(err) == codes.NotFound {
-		_, err = s.control.CreateActorEgressPolicy(ctx, &ate.CreateActorEgressPolicyRequest{Actor: ref, EgressPolicy: &ate.EgressPolicy{Metadata: &ate.ResourceMetadata{Atespace: s.space, Name: "default"}, Rules: actorRules(ref)}})
+		_, err = s.control.CreateActorEgressPolicy(ctx, &ate.CreateActorEgressPolicyRequest{Actor: ref, EgressPolicy: &ate.EgressPolicy{Metadata: &ate.ResourceMetadata{Atespace: s.space, Name: "default"}, Rules: s.actorRules(ref)}})
 		if err == nil {
 			err = s.checkPolicy(ctx, ref)
 		}

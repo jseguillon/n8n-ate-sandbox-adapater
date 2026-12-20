@@ -125,7 +125,14 @@ if [[ $deploy_mode == helm ]]; then
 	cp "$assets/helm-runner/kustomization.yaml" "$kubeconfig_dir/"
 	"${kubectl_cmd[@]}" -n "$SERVICE_NS" apply -k "$kubeconfig_dir"
 else
-	envsubst <"$assets/workloads.yaml" | "${kubectl_cmd[@]}" -n "$SERVICE_NS" apply -f -
+	if [[ ${FORK_TEST:-} == true && $KIND_CLUSTER == n8n-ate-fork ]]; then
+		mkdir "$kubeconfig_dir/fork"
+		envsubst <"$assets/workloads.yaml" >"$kubeconfig_dir/fork/workloads.yaml"
+		cp "$assets/fork-test.yaml" "$kubeconfig_dir/fork/kustomization.yaml"
+		"${kubectl_cmd[@]}" -n "$SERVICE_NS" apply -k "$kubeconfig_dir/fork"
+	else
+		envsubst <"$assets/workloads.yaml" | "${kubectl_cmd[@]}" -n "$SERVICE_NS" apply -f -
+	fi
 	envsubst <"$assets/runner.yaml" | "${kubectl_cmd[@]}" -n "$SERVICE_NS" apply -f -
 fi
 "${kubectl_cmd[@]}" -n "$SERVICE_NS" rollout status deployment/substrate-remote-adapter --timeout=120s

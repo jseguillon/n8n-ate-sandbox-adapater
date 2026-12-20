@@ -86,6 +86,19 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if hosts, ok := os.LookupEnv("SUBSTRATE_ADAPTER_PUBLIC_HOSTS"); ok {
+		if err := adapter.SetPublicHosts(hosts); err != nil {
+			return err
+		}
+	}
+	if os.Getenv("SUBSTRATE_ADAPTER_AGENT_FORKS") == "true" {
+		if err := adapter.EnableAgentForks(os.Getenv("N8N_SANDBOX_SERVICE_URL"), os.Getenv("N8N_SANDBOX_SERVICE_API_KEY")); err != nil {
+			return err
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go adapter.ReconcileForks(ctx)
+	}
 	if previous := os.Getenv("SUBSTRATE_PREVIOUS_ACTOR_TEMPLATE"); previous != "" {
 		if err := adapter.MigrateTemplate(previous); err != nil {
 			return err
