@@ -1,0 +1,21 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [workloads.yaml]
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: substrate-remote-adapter
+      spec:
+        template:
+          spec:
+            containers:
+              - name: adapter
+                env:
+                  - {name: SUBSTRATE_ADAPTER_AGENT_FORKS, value: "true"}
+                  - {name: SUBSTRATE_ADAPTER_PUBLIC_HOSTS, value: "registry.npmjs.org,*.example.org"}
+                  - {name: N8N_SANDBOX_SERVICE_URL, value: "http://sandbox-api:8080"}
+                  - name: N8N_SANDBOX_SERVICE_API_KEY
+                    valueFrom:
+                      secretKeyRef: {name: api-ci-env, key: SANDBOX_API_KEYS}

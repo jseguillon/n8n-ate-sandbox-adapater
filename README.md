@@ -95,7 +95,7 @@ When switching an existing deployment to a new template with the same image and 
 
 ## Workspace network access
 
-The runner selects a native ATE policy when creating each workspace. There is no adapter override.
+The runner selects a native ATE policy when creating each workspace. The adapter honors the runner's mode. Set `SUBSTRATE_ADAPTER_PUBLIC_HOSTS` to a comma-separated list such as `registry.npmjs.org,*.example.org` to restrict both HTTP and TLS. The default `*` allows every public hostname. A leading wildcard matches one DNS label. Policy changes apply to new Actors. A stored policy mismatch blocks resume.
 
 | Sandbox Service request | Actor policy |
 | --- | --- |
@@ -107,6 +107,20 @@ Stock n8n 3.5.4 Assistant requests `public` even for local commands. Existing of
 **Destination filtering is required.** ATE hostname rules alone cannot enforce the runner's [blocked ranges](internal/substrateadapter/blocked-cidrs.txt). The [Kind installer](scripts/configure-egress.py) restricts the existing ATE v1.0.1 Envoy DNS cache to IPv4 and adds the exclusions to its resolved address filter for both protocols. This affects every Actor using that ATE deployment. Use a dedicated cluster.
 
 On other installations, enforce equivalent exclusions for resolved addresses and IP literals, disable IPv6 egress and verify the restrictions after ATE upgrades. The adapter rejects unknown requested ranges but cannot inspect the live network configuration. Do not deploy with an unrestricted default gateway.
+
+### Experimental n8n Agents workspace forks
+
+On a dedicated, single-tenant n8n 3.5.4 installation, run `bash scripts/e2e-substrate-remote-kind.sh --local --fork` to create or reuse the disposable `n8n-ate-fork` cluster. Its registry uses port 5002 and its API test uses port 18082. This leaves the cluster running. Redeployment may restart the runner and discard workspaces. Use only disposable data.
+
+The [test overlay](docs/examples/substrate-remote/fork-test.yaml) sets `SUBSTRATE_ADAPTER_AGENT_FORKS=true` and supplies `N8N_SANDBOX_SERVICE_URL` and `N8N_SANDBOX_SERVICE_API_KEY` for cleanup. Keep this option off on shared runners. Only trusted n8n may create sandboxes. A caller who can choose UUIDs can request a related workspace, and the runner does not send tenant or principal identity. Use one adapter, one runner, a dedicated Atespace and one tenant. Reserve private tag names matching `fork-<40 lowercase hex digits>` for this adapter.
+
+1. When n8n requests a new workspace, the adapter looks for the other mode's UUID on that runner. n8n uses the base UUID for public and UUIDv5 of that UUID with the name `egress:none` for offline.
+2. The adapter suspends the source synchronously, creates an Atespace-only tag and seeds the new Actor from it. ROOTFS transfers files, including sensitive data. Granting Internet access makes those files accessible to network-enabled code.
+3. The adapter installs and reads back the new policy before resume. Once the API has registered the destination, the adapter checks the tenant, mode, source snapshot and destination policy and deletes the old sandbox through Sandbox Service. Cleanup retries every two seconds. Unused private fork tags are collected every 30 seconds after the source disappears and no Actor references the tag.
+
+Allow one spare slot. Finish commands and wait for deletion before switching back. Concurrent switches and writes are unsupported. A failed fork can leave the source suspended. Two pre-existing independent workspaces are left separate because the API can return the existing destination without calling the adapter. A same-ID mode change remains invalid.
+
+The [Node test](scripts/test-agent-fork.cjs) uses the installed n8n agent resolver and workspace ID code with a temporary identity, then calls Sandbox Service directly from the pod. It checks three switches, marker continuity, allowed and blocked HTTPS destinations and removal of the previous ID. It does not exercise browser controls or persist an agent in the n8n database.
 
 ## Compatibility
 
