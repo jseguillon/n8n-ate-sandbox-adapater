@@ -26,6 +26,7 @@ var label = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 // Server is a single-runner adapter backed by a dedicated ActorTemplate.
 type Server struct {
 	pb.UnimplementedRemoteRuntimeServer
+	metrics                                                     *decisions
 	control                                                     ate.ControlClient
 	space, template, previousTemplate, runnerID, prefix, router string
 	capacity                                                    int32
@@ -87,6 +88,7 @@ func (s *Server) owns(actor *ate.Actor) bool {
 func (s *Server) get(ctx context.Context, ref *ate.ObjectRef) (*ate.Actor, error) {
 	actor, err := s.control.GetActor(ctx, &ate.GetActorRequest{Actor: ref})
 	if err == nil && (!s.owns(actor) || actor.GetMetadata().GetName() != ref.GetName()) {
+		s.metrics.reject("ownership")
 		return nil, status.Error(codes.FailedPrecondition, "Actor is not owned by this adapter")
 	}
 	return actor, err
@@ -108,6 +110,7 @@ func (s *Server) getTemplate(ctx context.Context) (*ate.ActorTemplate, error) {
 		return nil, err
 	}
 	if err = checkTemplate(template); err != nil {
+		s.metrics.reject("template")
 		return nil, err
 	}
 	return template, nil
@@ -137,14 +140,17 @@ func checkTemplate(template *ate.ActorTemplate) error {
 func (s *Server) validateRequest(request *pb.CreateSandboxRequest, template *ate.ActorTemplate) error {
 	if request.GetKind() != pb.SandboxKind_SANDBOX_KIND_WORKSPACE ||
 		len(request.GetVolumes()) != 0 || len(request.GetLabels()) != 1 || request.GetLabels()["runner_id"] != s.runnerID {
+		s.metrics.reject("request_shape")
 		return status.Error(codes.InvalidArgument, "expected a workspace from the configured runner without volumes")
 	}
 	if err := validateEgress(request); err != nil {
+		s.metrics.reject("egress_request")
 		return err
 	}
 	configured := template.GetContainers()[0]
 	image := request.GetImage()
 	if image.GetReference() == "" || !strings.HasPrefix(image.GetDigest(), "sha256:") || configured.GetImage() != image.GetReference()+"@"+image.GetDigest() {
+		s.metrics.reject("image")
 		return status.Error(codes.InvalidArgument, "sandbox image differs from the pinned template digest")
 	}
 	usedEnv := make(map[string]string)
@@ -153,6 +159,7 @@ func (s *Server) validateRequest(request *pb.CreateSandboxRequest, template *ate
 	}
 	for key, value := range request.GetEnv() {
 		if available, ok := usedEnv[key]; !ok || available != value {
+			s.metrics.reject("environment")
 			return status.Error(codes.InvalidArgument, "requested environment is not provided by the template")
 		}
 	}
@@ -161,6 +168,7 @@ func (s *Server) validateRequest(request *pb.CreateSandboxRequest, template *ate
 	resources := request.GetResources()
 	if limits.GetMemoryBytes() != resources.GetMemoryBytes() || limits.GetCpuMillicores() != 10*int64(resources.GetCpuPercent()) ||
 		resources.GetDiskBytes() != 0 || (resources.GetPidsLimit() != 0 && resources.GetPidsLimit() != 256) {
+		s.metrics.reject("resources")
 		return status.Error(codes.InvalidArgument, "requested resource limits do not match the template; unsupported disk or PID request")
 	}
 	return nil
@@ -202,19 +210,24 @@ func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxReq
 		return nil, err
 	}
 	actor, existingRef, err := s.lookup(ctx, ref)
+	origin, egress := "existing", "none"
 	if request.GetEgress() == pb.Egress_EGRESS_PUBLIC {
+		egress = "public"
 		ref = &ate.ObjectRef{Atespace: s.space, Name: webPrefix + ref.Name}
 	}
 	if err == nil && existingRef.GetName() != ref.GetName() {
+		s.metrics.reject("egress_change")
 		return nil, status.Error(codes.FailedPrecondition, "cannot change workspace egress")
 	}
 	if status.Code(err) == codes.NotFound {
+		origin = "new"
 		actor, err = s.createWithinCapacity(ctx, ref)
 	}
 	if err != nil {
 		return nil, err
 	}
 	if actor.GetStatus().GetState() == ate.ActorState_ACTOR_STATE_CRASHED {
+		s.metrics.reject("crashed_actor")
 		return nil, status.Error(codes.FailedPrecondition, "Actor crashed; refusing to restore stale workspace")
 	}
 	err = s.checkPolicy(ctx, ref)
@@ -232,6 +245,7 @@ func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxReq
 			return nil, err
 		}
 	}
+	s.metrics.bind(origin, egress)
 	return &pb.CreateSandboxResponse{DaemonEndpoint: s.endpoint(ref)}, nil
 }
 

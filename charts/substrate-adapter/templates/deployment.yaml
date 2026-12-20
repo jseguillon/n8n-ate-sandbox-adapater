@@ -39,6 +39,10 @@ spec:
           ports:
             - name: grpc
               containerPort: 9443
+            {{- if .Values.metrics.enabled }}
+            - name: metrics
+              containerPort: 9092
+            {{- end }}
           readinessProbe:
             tcpSocket:
               port: grpc
@@ -51,6 +55,10 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           env:
+            {{- if .Values.metrics.enabled }}
+            - name: SUBSTRATE_ADAPTER_METRICS_LISTEN_ADDR
+              value: ":9092"
+            {{- end }}
             - name: SUBSTRATE_ADAPTER_CAPACITY
               value: {{ .Values.runner.capacity | quote }}
             - name: SUBSTRATE_ADAPTER_RUNNER_ID

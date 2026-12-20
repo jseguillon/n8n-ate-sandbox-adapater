@@ -89,6 +89,7 @@ func TestWorkspaceLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	metrics := adapter.EnableMetrics()
 	checkInfo := func(want codes.Code) {
 		t.Helper()
 		_, err := adapter.GetInfo(ctx, &pb.GetInfoRequest{})
@@ -179,6 +180,16 @@ func TestWorkspaceLifecycle(t *testing.T) {
 			t.Fatal("Actor was not deleted")
 		}
 	}
+	checkMetrics(t, metrics,
+		`sandbox_adapter_rejections_total{reason="template"} 3`,
+		`sandbox_adapter_rejections_total{reason="egress_request"} 2`,
+		`sandbox_adapter_rejections_total{reason="resources"} 1`,
+		`sandbox_adapter_rejections_total{reason="policy_drift"} 2`,
+		`sandbox_adapter_rejections_total{reason="egress_change"} 2`,
+		`sandbox_adapter_workspace_bindings_total{egress="none",origin="existing"} 1`,
+		`sandbox_adapter_workspace_bindings_total{egress="none",origin="new"} 1`,
+		`sandbox_adapter_workspace_bindings_total{egress="public",origin="existing"} 1`,
+		`sandbox_adapter_workspace_bindings_total{egress="public",origin="new"} 1`)
 }
 
 func TestTemplateMigration(t *testing.T) {
