@@ -20,12 +20,13 @@ auth:
 runner:
   id: substrate-remote-runner-0
   capacity: 16
+  tls:
+    existingSecret: substrate-adapter-grpc-tls
   mtls:
     enabled: false
-    # Defaults to the release namespace.
-    namespace: ""
-    serviceAccount: substrate-remote-runner
-    trustDomain: cluster.local
+    # Public client CA only. The runner keeps its private key.
+    caConfigMap: substrate-proxy-trust
+    dnsName: ""
 
 ate:
   atespace: ci-workspaces
@@ -47,3 +48,16 @@ podAnnotations: {}
 nodeSelector: {}
 tolerations: []
 affinity: {}
+
+# Enable for upstream runners without daemon mTLS support.
+daemonProxy:
+  enabled: false
+  signatureTTL: 15m
+  # The runner must never receive this Secret.
+  hmac:
+    existingSecret: substrate-proxy-hmac
+    key: key
+  tls:
+    enabled: true
+    # Empty reuses the adapter server certificate. Supply a kubernetes.io/tls Secret for custom PKI.
+    existingSecret: ""

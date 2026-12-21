@@ -83,8 +83,12 @@ case "$namespace" in
 		bash scripts/bootstrap-substrate-remote-kind.sh
 	;;
 esac
-secrets=(substrate-remote-auth "$RUNNER_REGISTRATION_SECRET" "$RUNNER_TLS_SECRET")
-if [[ $deploy_mode == manifest ]]; then secrets+=(substrate-remote-tls); fi
+# Keep the signing key stable across upgrades without changing the runner credentials.
+if [[ -z $("${kubectl_cmd[@]}" -n "$SERVICE_NS" get secret substrate-proxy-hmac --ignore-not-found -o name) ]]; then
+	openssl rand -hex 32 | tr -d '\n' |
+		"${kubectl_cmd[@]}" -n "$SERVICE_NS" create secret generic substrate-proxy-hmac --from-file=key=/dev/stdin
+fi
+secrets=(substrate-proxy-hmac substrate-remote-auth "$RUNNER_REGISTRATION_SECRET" "$RUNNER_TLS_SECRET")
 for secret in "${secrets[@]}"; do
 	if ! "${kubectl_cmd[@]}" -n "$SERVICE_NS" get secret "$secret" -o name >/dev/null; then
 		printf 'Cannot read Secret %s in %s on kind-%s. See README.md for Kind setup.\n' \
@@ -113,20 +117,41 @@ else
 	kind load docker-image --name "$KIND_CLUSTER" "$ADAPTER_IMAGE" "$RUNNER_IMAGE"
 fi
 
+proxy_tls=${DAEMON_PROXY_TLS_ENABLED:-true}
+proxy_secret=
+case "$proxy_tls" in
+true)
+	proxy_secret=substrate-proxy-tls
+	;;
+false)
+	if [[ $deploy_mode != helm ]]; then
+		echo "Use --helm for a plain HTTP daemon proxy" >&2
+		exit 1
+	fi
+	;;
+*)
+	echo "DAEMON_PROXY_TLS_ENABLED must be true or false" >&2
+	exit 1
+	;;
+esac
+
+# The runner uses mTLS for gRPC even when the daemon listener uses HTTP.
+KUBECONFIG="$kubeconfig" KIND_CLUSTER="$KIND_CLUSTER" bash scripts/kind-proxy-cert.sh
 if [[ $deploy_mode == helm ]]; then
 	helm upgrade --install substrate-remote-adapter charts/substrate-adapter \
 		--kubeconfig "$kubeconfig" --kube-context "kind-$KIND_CLUSTER" --namespace "$SERVICE_NS" \
 		--set-string image.repository="${adapter_ref%:*}" --set-string image.digest="${ADAPTER_IMAGE##*@}" \
-		--set runner.mtls.enabled=true --set-string runner.id="$RUNNER_ID" --set-string ate.atespace="$ATESPACE" \
+		--set runner.mtls.enabled=true --set-string runner.mtls.dnsName="substrate-remote-runner-0.substrate-remote-runner.$SERVICE_NS.svc" \
+		--set daemonProxy.enabled=true --set daemonProxy.tls.enabled="$proxy_tls" \
+		--set-string daemonProxy.tls.existingSecret="$proxy_secret" \
+		--set-string daemonProxy.signatureTTL="${DAEMON_PROXY_SIGNATURE_TTL:-15m}" \
+		--set-string runner.id="$RUNNER_ID" --set-string ate.atespace="$ATESPACE" \
 		--set-string ate.actorTemplate="$ACTOR_TEMPLATE" --set-string ate.apiEndpoint="$ATE_API_ENDPOINT" \
 		--set-string ate.tokenAudience="$ATE_TOKEN_AUDIENCE" --set-string ate.routerOrigin="$ROUTER_ORIGIN" \
 		--wait --timeout 3m
-	envsubst <"$assets/runner.yaml" >"$kubeconfig_dir/runner.yaml"
-	cp "$assets/helm-runner/kustomization.yaml" "$kubeconfig_dir/"
-	"${kubectl_cmd[@]}" -n "$SERVICE_NS" apply -k "$kubeconfig_dir"
 else
 	envsubst <"$assets/workloads.yaml" | "${kubectl_cmd[@]}" -n "$SERVICE_NS" apply -f -
-	envsubst <"$assets/runner.yaml" | "${kubectl_cmd[@]}" -n "$SERVICE_NS" apply -f -
 fi
+envsubst <"$assets/runner.yaml" | "${kubectl_cmd[@]}" -n "$SERVICE_NS" apply -f -
 "${kubectl_cmd[@]}" -n "$SERVICE_NS" rollout status deployment/substrate-remote-adapter --timeout=120s
 "${kubectl_cmd[@]}" -n "$SERVICE_NS" rollout status statefulset/substrate-remote-runner --timeout=120s

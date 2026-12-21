@@ -7,21 +7,51 @@
   },
   "required": ["image", "runner", "ate", "auth", "serviceAccount"],
   "properties": {
-    "runner": {
+    "daemonProxy": {
       "type": "object",
-      "required": ["id", "capacity", "mtls"],
+      "required": ["enabled", "signatureTTL", "tls", "hmac"],
+      "additionalProperties": false,
       "properties": {
-        "mtls": {
+        "enabled": {"type": "boolean"},
+        "hmac": {
           "type": "object",
-          "required": ["enabled", "serviceAccount", "trustDomain"],
+          "required": ["existingSecret", "key"],
+          "additionalProperties": false,
           "properties": {
-            "enabled": {"type": "boolean"},
-            "namespace": {"anyOf": [{"enum": [""]}, {"$ref": "#/definitions/label"}]},
-            "serviceAccount": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*$"},
-            "trustDomain": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*$"}
+            "existingSecret": {"$ref": "#/definitions/text"},
+            "key": {"$ref": "#/definitions/text"}
           }
         },
+        "signatureTTL": {"type": "string", "pattern": "^([0-9]+[hms])+$", "not": {"pattern": "^(0+[hms])+$"}},
+        "tls": {
+          "type": "object",
+          "required": ["enabled", "existingSecret"],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "existingSecret": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"}
+          }
+        }
+      }
+    },
+    "runner": {
+      "type": "object",
+      "required": ["id", "capacity", "tls", "mtls"],
+      "properties": {
         "id": {"$ref": "#/definitions/text"},
+        "tls": {
+          "type": "object", "additionalProperties": false, "required": ["existingSecret"],
+          "properties": {"existingSecret": {"$ref": "#/definitions/text"}}
+        },
+        "mtls": {
+          "type": "object", "additionalProperties": false,
+          "required": ["enabled", "caConfigMap", "dnsName"],
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "caConfigMap": {"$ref": "#/definitions/text"},
+            "dnsName": {"type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*)?$"}
+          }
+        },
         "capacity": {"type": "integer", "minimum": 1, "maximum": 2147483647}
       }
     },

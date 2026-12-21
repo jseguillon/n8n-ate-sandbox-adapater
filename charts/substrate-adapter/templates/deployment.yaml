@@ -1,6 +1,15 @@
-{{- if and .Values.runner.mtls.enabled (not .Values.image.digest) (or (not .Values.image.tag) (eq .Values.image.tag .Chart.AppVersion)) }}
-{{- fail "runner.mtls.enabled requires an explicit mTLS-capable adapter image tag or digest" }}
-{{- end }}
+{{- $proxy := .Values.daemonProxy -}}
+{{- if and $proxy.enabled (eq $proxy.hmac.existingSecret .Values.auth.existingSecret) -}}
+{{- fail "daemonProxy.hmac.existingSecret must differ from auth.existingSecret" -}}
+{{- end -}}
+{{- $secret := and $proxy.enabled $proxy.tls.existingSecret -}}
+{{- if and $secret (not $proxy.tls.enabled) -}}
+{{- fail "daemonProxy.tls.existingSecret requires daemonProxy.tls.enabled" -}}
+{{- end -}}
+{{- $mtls := .Values.runner.mtls -}}
+{{- if and $mtls.enabled (not .Values.image.digest) (eq (default .Chart.AppVersion .Values.image.tag) .Chart.AppVersion) -}}
+{{- fail "runner.mtls requires an explicit image with runner mTLS support" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -42,6 +51,10 @@ spec:
           ports:
             - name: grpc
               containerPort: 9443
+            {{- if .Values.daemonProxy.enabled }}
+            - name: daemon
+              containerPort: {{ ternary 8443 8080 $proxy.tls.enabled }}
+            {{- end }}
           readinessProbe:
             tcpSocket:
               port: grpc
@@ -68,6 +81,25 @@ spec:
             {{- end }}
             - name: SUBSTRATE_API_ENDPOINT
               value: {{ .Values.ate.apiEndpoint | quote }}
+            {{- if .Values.daemonProxy.enabled }}
+            - name: SUBSTRATE_DAEMON_PROXY_ORIGIN
+              value: "{{ ternary "https" "http" $proxy.tls.enabled }}://{{ .Release.Name }}.{{ .Release.Namespace }}.svc:{{ ternary 8443 8080 $proxy.tls.enabled }}"
+            - name: SUBSTRATE_DAEMON_PROXY_HMAC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $proxy.hmac.existingSecret | quote }}
+                  key: {{ $proxy.hmac.key | quote }}
+            - name: SUBSTRATE_DAEMON_PROXY_SIGNATURE_TTL
+              value: {{ $proxy.signatureTTL | quote }}
+            {{- if $secret }}
+            - name: SUBSTRATE_DAEMON_PROXY_TLS_CERT_FILE
+              value: /proxy-tls/tls.crt
+            - name: SUBSTRATE_DAEMON_PROXY_TLS_KEY_FILE
+              value: /proxy-tls/tls.key
+            {{- end }}
+            - name: SUBSTRATE_ROUTER_CLIENT_BUNDLE
+              value: /ate/router.pem
+            {{- end }}
             - name: SUBSTRATE_ROUTER_ORIGIN
               value: {{ .Values.ate.routerOrigin | quote }}
             - name: SUBSTRATE_CA_FILE
@@ -75,14 +107,14 @@ spec:
             - name: SUBSTRATE_TOKEN_FILE
               value: /ate/token
             - name: SUBSTRATE_ADAPTER_TLS_CERT_FILE
-              value: /ate/serving.pem
+              value: /grpc-tls/tls.crt
             - name: SUBSTRATE_ADAPTER_TLS_KEY_FILE
-              value: /ate/serving.pem
-            {{- if .Values.runner.mtls.enabled }}
+              value: /grpc-tls/tls.key
+            {{- if $mtls.enabled }}
             - name: SUBSTRATE_ADAPTER_CLIENT_CA_FILE
-              value: /ate/runner-ca.pem
-            - name: SUBSTRATE_ADAPTER_RUNNER_SPIFFE_ID
-              value: {{ printf "spiffe://%s/ns/%s/sa/%s" .Values.runner.mtls.trustDomain (default .Release.Namespace .Values.runner.mtls.namespace) .Values.runner.mtls.serviceAccount | quote }}
+              value: /runner-ca/ca.crt
+            - name: SUBSTRATE_ADAPTER_RUNNER_DNS_NAME
+              value: {{ required "runner.mtls.dnsName is required" $mtls.dnsName | quote }}
             {{- end }}
             - name: SUBSTRATE_ADAPTER_TOKEN
               valueFrom:
@@ -90,24 +122,48 @@ spec:
                   name: {{ .Values.auth.existingSecret | quote }}
                   key: {{ .Values.auth.tokenKey | quote }}
           volumeMounts:
+            - {name: grpc-tls, mountPath: /grpc-tls, readOnly: true}
+            {{- if $mtls.enabled }}
+            - {name: runner-ca, mountPath: /runner-ca, readOnly: true}
+            {{- end }}
             - {name: identity, mountPath: /ate, readOnly: true}
+            {{- if $secret }}
+            - {name: proxy-tls, mountPath: /proxy-tls, readOnly: true}
+            {{- end }}
       volumes:
+        - name: grpc-tls
+          secret:
+            secretName: {{ .Values.runner.tls.existingSecret | quote }}
+            defaultMode: 0440
+            items:
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+        {{- if $mtls.enabled }}
+        - name: runner-ca
+          configMap:
+            name: {{ $mtls.caConfigMap | quote }}
+            items:
+              - {key: ca.crt, path: ca.crt}
+        {{- end }}
+        {{- if $secret }}
+        - name: proxy-tls
+          secret:
+            secretName: {{ $secret | quote }}
+            defaultMode: 0440
+            items:
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+        {{- end }}
         - name: identity
           projected:
             defaultMode: 0440
             sources:
-              {{- if .Values.runner.mtls.enabled }}
-              - clusterTrustBundle:
-                  signerName: podidentity.podcert.ate.dev/identity
-                  labelSelector:
-                    matchLabels:
-                      podcert.ate.dev/canarying: live
-                  path: runner-ca.pem
-              {{- end }}
+              {{- if .Values.daemonProxy.enabled }}
               - podCertificate:
-                  signerName: {{ .Values.ate.trustBundle.signerName | quote }}
+                  signerName: podidentity.podcert.ate.dev/identity
                   keyType: ECDSAP256
-                  credentialBundlePath: serving.pem
+                  credentialBundlePath: router.pem
+              {{- end }}
               - serviceAccountToken:
                   audience: {{ .Values.ate.tokenAudience | quote }}
                   expirationSeconds: 3600

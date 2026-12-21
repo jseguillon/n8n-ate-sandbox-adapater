@@ -96,7 +96,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if err := configureRunnerIdentity(serverTLS, os.Getenv("SUBSTRATE_ADAPTER_CLIENT_CA_FILE"), os.Getenv("SUBSTRATE_ADAPTER_RUNNER_SPIFFE_ID")); err != nil {
+	if err := configureRunnerIdentity(serverTLS, os.Getenv("SUBSTRATE_ADAPTER_CLIENT_CA_FILE"), os.Getenv("SUBSTRATE_ADAPTER_RUNNER_DNS_NAME")); err != nil {
 		return err
 	}
 	authenticate := func(ctx context.Context, request any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
@@ -118,7 +118,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	return server.Serve(listener)
+	return serve(server, listener, adapter, serverTLS, roots, token)
 }
 
 // Kubernetes replaces the projected bundle while the adapter is running.

@@ -1,4 +1,4 @@
-// Authenticate the remote runner's projected ATE PodIdentity on the gRPC listener.
+// Authenticate the remote runner's client certificate on the gRPC listener.
 package main
 
 import (
@@ -10,14 +10,14 @@ import (
 	"regexp"
 )
 
-var runnerIdentity = regexp.MustCompile(`^spiffe://[a-z0-9][a-z0-9.-]*/ns/[a-z0-9][a-z0-9-]*/sa/[a-z0-9][a-z0-9.-]*$`)
+var runnerIdentity = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
 
 func configureRunnerIdentity(config *tls.Config, trustPath, identity string) error {
 	if trustPath == "" && identity == "" {
 		return nil
 	}
-	if trustPath == "" || !runnerIdentity.MatchString(identity) {
-		return errors.New("runner mTLS requires a client CA and a service account SPIFFE ID")
+	if trustPath == "" || len(identity) > 253 || !runnerIdentity.MatchString(identity) {
+		return errors.New("runner mTLS requires a client CA and an exact runner DNS name")
 	}
 	bundle, err := os.ReadFile(trustPath)
 	if err != nil {
@@ -33,9 +33,10 @@ func configureRunnerIdentity(config *tls.Config, trustPath, identity string) err
 		if len(state.VerifiedChains) == 0 || len(state.PeerCertificates) == 0 {
 			return errors.New("missing verified runner certificate")
 		}
-		identities := state.PeerCertificates[0].URIs
-		if len(identities) != 1 || identities[0].String() != identity {
-			return errors.New("unexpected runner SPIFFE identity")
+		// Require one literal DNS SAN. Hostname matching would also allow wildcards.
+		identities := state.PeerCertificates[0].DNSNames
+		if len(identities) != 1 || identities[0] != identity {
+			return errors.New("unexpected runner DNS identity")
 		}
 		return nil
 	}

@@ -77,7 +77,7 @@ fi
 			deploy ate-system --kind --kind-cluster-name "$KIND_CLUSTER" --namespace ate-system \
 			--image-repo "$ate_images" --image-tag "$ate_version" --sandbox-classes=gvisor \
 			--credential-provider='{"enabled":false}' \
-			--ingress-allowed-spiffe-ids="spiffe://cluster.local/ns/$SERVICE_NS/sa/substrate-remote-runner" \
+			--ingress-allowed-spiffe-ids="spiffe://cluster.local/ns/$SERVICE_NS/sa/substrate-remote-adapter" \
 			--rollout-timeout 8m
 		k -n ate-system wait --for=condition=complete job/rustfs-bucket-init --timeout=3m
 		k label namespace "$SERVICE_NS" "$setup_label=platform-ready" --overwrite
@@ -118,18 +118,12 @@ if ! ate --preview get actor-template "$ACTOR_TEMPLATE" --atespace "$ATESPACE" >
 	envsubst <"$assets/actor-template.yaml" | ate --preview create actor-template --filename -
 fi
 
-required_secrets=(substrate-remote-auth substrate-remote-tls "$RUNNER_REGISTRATION_SECRET" "$RUNNER_TLS_SECRET" substrate-remote-api-env substrate-remote-api-tls)
+required_secrets=(substrate-remote-auth "$RUNNER_REGISTRATION_SECRET" "$RUNNER_TLS_SECRET" substrate-remote-api-env substrate-remote-api-tls)
 existing_secrets=$(k -n "$SERVICE_NS" get secret "${required_secrets[@]}" --ignore-not-found -o name)
 if [[ $(printf '%s\n' "$existing_secrets" | grep -c '^secret/' || true) != "${#required_secrets[@]}" ]]; then
 	api_dns="sandbox-api.$SERVICE_NS.svc"
 	runner_dns="substrate-remote-runner-0.substrate-remote-runner.$SERVICE_NS.svc"
-	adapter_dns="substrate-remote-adapter.$SERVICE_NS.svc"
 	bash scripts/bootstrap-mtls.sh --out-dir "$work/tls" --api-san "$api_dns" --control-sans "$runner_dns"
-	openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$adapter_dns" \
-		-keyout "$work/adapter.key" -out "$work/adapter.csr"
-	printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$adapter_dns" >"$work/adapter.ext"
-	openssl x509 -req -in "$work/adapter.csr" -CA "$work/tls/ca.crt" -CAkey "$work/tls/ca.key" -CAcreateserial \
-		-days 825 -extfile "$work/adapter.ext" -out "$work/adapter.crt"
 	api_key=$(openssl rand -hex 32)
 	runner_key=$(openssl rand -hex 32)
 	registration=$(openssl rand -hex 32)
@@ -162,8 +156,6 @@ ENV
 			k -n "$SERVICE_NS" apply --server-side -f -
 	}
 	install_secret substrate-remote-auth --from-file=token="$work/adapter-token"
-	install_secret substrate-remote-tls --from-file=ca.crt="$work/tls/ca.crt" \
-		--from-file=tls.crt="$work/adapter.crt" --from-file=tls.key="$work/adapter.key"
 	install_secret "$RUNNER_TLS_SECRET" --from-file="$work/tls/runner"
 	install_secret "$RUNNER_REGISTRATION_SECRET" --from-env-file="$work/runner.env"
 	install_secret substrate-remote-api-tls --from-file="$work/tls/api"
