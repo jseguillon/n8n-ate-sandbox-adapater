@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 
@@ -49,21 +50,63 @@ func serve(server *grpc.Server, listener net.Listener, adapter *substrateadapter
 		return err
 	}
 	defer transport.CloseIdleConnections()
-	handler, err := adapter.EnableDaemonProxy(origin, token, transport)
+	ttl := substrateadapter.DefaultSignatureTTL
+	if value := os.Getenv("SUBSTRATE_DAEMON_PROXY_SIGNATURE_TTL"); value != "" {
+		ttl, err = time.ParseDuration(value)
+		if err != nil {
+			return fmt.Errorf("invalid proxy signature TTL: %w", err)
+		}
+	}
+	handler, err := adapter.EnableDaemonProxy(origin, token, ttl, transport)
 	if err != nil {
 		return err
 	}
-	proxyListener, err := net.Listen("tcp", ":8443")
+	endpoint, err := url.Parse(origin)
 	if err != nil {
 		return err
 	}
-	proxy := &http.Server{Handler: handler, TLSConfig: serverTLS.Clone(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 32768}
+	proxyTLS, err := proxyTLSConfig(endpoint.Scheme, serverTLS, os.Getenv("SUBSTRATE_DAEMON_PROXY_TLS_CERT_FILE"), os.Getenv("SUBSTRATE_DAEMON_PROXY_TLS_KEY_FILE"))
+	if err != nil {
+		return err
+	}
+	proxyListener, err := net.Listen("tcp", ":"+endpoint.Port())
+	if err != nil {
+		return err
+	}
+	proxy := &http.Server{Handler: handler, TLSConfig: proxyTLS, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 32768}
 	// If either listener fails, stop both so gRPC cannot advertise an unreachable proxy.
 	stopped := make(chan error, 2)
-	go func() { stopped <- proxy.ServeTLS(proxyListener, "", "") }()
+	go func() {
+		if proxyTLS == nil {
+			stopped <- proxy.Serve(proxyListener)
+			return
+		}
+		stopped <- proxy.ServeTLS(proxyListener, "", "")
+	}()
 	go func() { stopped <- server.Serve(listener) }()
 	err = <-stopped
 	server.Stop()
 	_ = proxy.Close()
 	return err
+}
+
+// Only the daemon listener can use plaintext. The gRPC and router TLS settings stay independent.
+func proxyTLSConfig(scheme string, serverTLS *tls.Config, certPath, keyPath string) (*tls.Config, error) {
+	switch scheme {
+	case "http":
+		if certPath != "" || keyPath != "" {
+			return nil, fmt.Errorf("cannot use a proxy certificate with HTTP")
+		}
+		return nil, nil
+	case "https":
+		if certPath == "" && keyPath == "" {
+			return serverTLS.Clone(), nil
+		}
+		if certPath == "" || keyPath == "" {
+			return nil, fmt.Errorf("set both proxy certificate and key paths")
+		}
+		return serverTLSConfig(certPath, keyPath)
+	default:
+		return nil, fmt.Errorf("unsupported proxy scheme")
+	}
 }

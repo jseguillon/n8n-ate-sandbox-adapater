@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func TestDaemonProxy(t *testing.T) {
@@ -35,11 +37,11 @@ func TestDaemonProxy(t *testing.T) {
 	}
 	transport := upstream.Client().Transport
 	for _, bad := range []string{"http://proxy:8443", "https://user@proxy:8443", "https://proxy:8443/x", "https://proxy:9443", "https://proxy:8443?q"} {
-		if _, err := adapter.EnableDaemonProxy(bad, token, transport); err == nil {
+		if _, err := adapter.EnableDaemonProxy(bad, token, DefaultSignatureTTL, transport); err == nil {
 			t.Fatal("accepted invalid proxy origin")
 		}
 	}
-	proxy, err := adapter.EnableDaemonProxy(origin, token, transport)
+	proxy, err := adapter.EnableDaemonProxy(origin, token, DefaultSignatureTTL, transport)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,5 +90,59 @@ func TestDaemonProxy(t *testing.T) {
 	proxy.ServeHTTP(w, request())
 	if w.Code != 201 || w.Body.String() != "saved" || len(calls) != 1 || <-calls != "space/"+ref.Name {
 		t.Fatal("proxy did not preserve the route or response")
+	}
+}
+
+func TestSignatureLifetime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		if DefaultSignatureTTL != 15*time.Minute {
+			t.Fatal("unexpected default TTL")
+		}
+		const target = "space/actor"
+		for _, ttl := range []time.Duration{DefaultSignatureTTL, 30 * time.Second} {
+			proxy := daemonProxy{origin: "http://adapter:8080", key: []byte(strings.Repeat("x", 32)), ttl: ttl}
+			value := proxy.signature(target)
+			_, mac, _ := strings.Cut(value, ".")
+			if !proxy.valid(target, value) || proxy.valid("space/another", value) || proxy.valid(target, "invalid") || proxy.valid(target, mac) {
+				t.Fatal("invalid binding")
+			}
+			time.Sleep(ttl - time.Second)
+			if !proxy.valid(target, value) {
+				t.Fatal("expired too early")
+			}
+			time.Sleep(time.Second)
+			if proxy.valid(target, value) {
+				t.Fatal("accepted at expiry")
+			}
+			next := proxy.signature(target)
+			expiry, _, _ := strings.Cut(next, ".")
+			if !proxy.valid(target, next) || proxy.valid(target, expiry+"."+mac) {
+				t.Fatal("expiry must be signed")
+			}
+		}
+	})
+}
+
+func TestHTTPRequiresSignature(t *testing.T) {
+	adapter, err := New(nil, "space", "template", "runner", "https://router:443", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := strings.Repeat("a", 32)
+	for _, ttl := range []time.Duration{0, -time.Minute, 100 * time.Millisecond} {
+		if _, err := adapter.EnableDaemonProxy("http://adapter:8080", token, ttl, http.DefaultTransport); err == nil {
+			t.Fatal("invalid signature TTL accepted")
+		}
+	}
+	handler, err := adapter.EnableDaemonProxy("http://adapter:8080", token, DefaultSignatureTTL, http.DefaultTransport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("GET", "/healthz", nil)
+	r.Header.Set(targetHeader, "space/actor")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Fatal("unsigned HTTP request accepted")
 	}
 }

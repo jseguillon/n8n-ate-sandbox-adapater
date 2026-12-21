@@ -48,3 +48,19 @@ func TestRouterCertificateReload(t *testing.T) {
 		t.Fatal("reused old client credentials")
 	}
 }
+
+func TestProxyTLSModes(t *testing.T) {
+	base := &tls.Config{MinVersion: tls.VersionTLS13}
+	config, err := proxyTLSConfig("https", base, "", "")
+	if err != nil || config == nil || config == base || config.MinVersion != tls.VersionTLS13 {
+		t.Fatal("expected independent TLS config")
+	}
+	if config, err = proxyTLSConfig("http", base, "", ""); config != nil || err != nil {
+		t.Fatal("explicit plaintext mode unavailable")
+	}
+	for _, options := range [][3]string{{"http", "cert", "key"}, {"https", "cert", ""}, {"https", "", "key"}, {"https", "missing", "missing"}, {"other", "", ""}} {
+		if _, err = proxyTLSConfig(options[0], base, options[1], options[2]); err == nil {
+			t.Fatal("invalid TLS settings accepted")
+		}
+	}
+}

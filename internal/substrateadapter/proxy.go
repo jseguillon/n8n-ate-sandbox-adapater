@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
 )
 
 const targetHeader = "ate-target-actor"
@@ -19,26 +21,49 @@ type daemonProxy struct {
 	origin   string
 	key      []byte
 	upstream *httputil.ReverseProxy
+	ttl      time.Duration
 }
 
-// The signature authorizes one Actor at this proxy. It stays valid across requests until the shared key changes.
+const DefaultSignatureTTL = 15 * time.Minute
+
+// The runner reuses the signed route until it obtains a fresh endpoint.
 func (p *daemonProxy) signature(target string) string {
+	expires := strconv.FormatInt(time.Now().Add(p.ttl).Unix(), 10)
+	return expires + "." + p.sign(target, expires)
+}
+
+func (p *daemonProxy) sign(target, expires string) string {
 	mac := hmac.New(sha256.New, p.key)
-	mac.Write([]byte("n8n-ate-daemon-v1\x00" + p.origin + "\x00" + target))
+	mac.Write([]byte("n8n-ate-daemon-v2\x00" + p.origin + "\x00" + target + "\x00" + expires))
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
+func (p *daemonProxy) valid(target, value string) bool {
+	expires, signature, found := strings.Cut(value, ".")
+	deadline, err := strconv.ParseInt(expires, 10, 64)
+	now := time.Now()
+	return found && err == nil && deadline > now.Unix() && deadline <= now.Add(p.ttl).Unix() &&
+		hmac.Equal([]byte(signature), []byte(p.sign(target, expires)))
+}
+
 // EnableDaemonProxy must run before the first gRPC request.
-func (s *Server) EnableDaemonProxy(origin, token string, transport http.RoundTripper) (http.Handler, error) {
+func (s *Server) EnableDaemonProxy(origin, token string, ttl time.Duration, transport http.RoundTripper) (http.Handler, error) {
 	endpoint, err := url.Parse(origin)
-	if err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.Port() != "8443" || endpoint.User != nil || endpoint.Path != "" || strings.ContainsAny(origin, "?#") || len(token) < 32 || transport == nil {
-		return nil, errors.New("expected HTTPS proxy Service origin on port 8443, shared token and router transport")
+	if err != nil {
+		return nil, errors.New("invalid daemon proxy origin")
+	}
+	validPort := endpoint.Scheme == "https" && endpoint.Port() == "8443" || endpoint.Scheme == "http" && endpoint.Port() == "8080"
+	if endpoint.Hostname() == "" || endpoint.User != nil || endpoint.Path != "" || strings.ContainsAny(origin, "?#") || !validPort {
+		return nil, errors.New("expected proxy Service origin with https on 8443 or http on 8080")
+	}
+	if len(token) < 32 || ttl < time.Second || ttl%time.Second != 0 || transport == nil {
+		return nil, errors.New("expected shared token, a positive whole-second signature TTL and router transport")
 	}
 	router, err := url.Parse(s.router)
 	if err != nil || router.Host == endpoint.Host {
 		return nil, errors.New("expected distinct router and proxy origins")
 	}
-	proxy := &daemonProxy{origin: origin, key: []byte(token)}
+	proxy := &daemonProxy{origin: origin, key: []byte(token), ttl: ttl}
 	proxy.upstream = &httputil.ReverseProxy{
 		Transport: transport, FlushInterval: -1,
 		Rewrite: func(req *httputil.ProxyRequest) {
@@ -63,7 +88,7 @@ func (s *Server) EnableDaemonProxy(origin, token string, transport http.RoundTri
 func (p *daemonProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Reject duplicate headers so the proxy and router cannot select different Actors.
 	targets, signatures := r.Header.Values(targetHeader), r.Header.Values(routeHeader)
-	if len(targets) != 1 || len(signatures) != 1 || !hmac.Equal([]byte(signatures[0]), []byte(p.signature(targets[0]))) {
+	if len(targets) != 1 || len(signatures) != 1 || !p.valid(targets[0], signatures[0]) {
 		http.Error(w, "invalid daemon route", http.StatusForbidden)
 		return
 	}
