@@ -18,7 +18,7 @@ func TestDaemonProxy(t *testing.T) {
 
 func checkDaemonProxy(t *testing.T, origin string) {
 	t.Helper()
-	token := strings.Repeat("a", 32)
+	signingKey := strings.Repeat("a", 32)
 	calls := make(chan string, 2)
 	// Stand in for the ATE router and inspect what crosses the proxy boundary.
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -43,11 +43,11 @@ func checkDaemonProxy(t *testing.T, origin string) {
 	}
 	transport := upstream.Client().Transport
 	for _, bad := range []string{"http://proxy:8443", "https://user@proxy:8443", "https://proxy:8443/x", "https://proxy:9443", "https://proxy:8443?q"} {
-		if _, err := adapter.EnableDaemonProxy(bad, token, DefaultSignatureTTL, transport); err == nil {
+		if _, err := adapter.EnableDaemonProxy(bad, signingKey, DefaultSignatureTTL, transport); err == nil {
 			t.Fatal("accepted invalid proxy origin")
 		}
 	}
-	proxy, err := adapter.EnableDaemonProxy(origin, token, DefaultSignatureTTL, transport)
+	proxy, err := adapter.EnableDaemonProxy(origin, signingKey, DefaultSignatureTTL, transport)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func checkDaemonProxy(t *testing.T, origin string) {
 		t.Fatal(err)
 	}
 	endpoint := adapter.endpoint(ref)
-	if endpoint.BaseUrl != origin || endpoint.Headers[routeHeader] == "" || endpoint.Headers[routeHeader] == token {
+	if endpoint.BaseUrl != origin || endpoint.Headers[routeHeader] == "" || endpoint.Headers[routeHeader] == signingKey {
 		t.Fatal("invalid daemon endpoint")
 	}
 	// Replay the endpoint headers as the runner does, then add credentials that must stay local.
@@ -73,12 +73,15 @@ func checkDaemonProxy(t *testing.T, origin string) {
 		return r
 	}
 	// Tamper with one header at a time. Every rejection must happen before the router sees a request.
+	bearer := strings.Repeat("b", 64)
+	runner := daemonProxy{origin: origin, key: []byte(bearer), ttl: DefaultSignatureTTL}
 	for _, modify := range []func(http.Header){
+		func(h http.Header) { h.Set(routeHeader, runner.signature(h.Get(targetHeader))) },
 		func(h http.Header) { h.Del(routeHeader) },
 		func(h http.Header) { h.Add(routeHeader, "duplicate") },
 		func(h http.Header) { h.Set(targetHeader, "space/web-"+ref.Name) },
 		func(h http.Header) { h.Add(targetHeader, "other/actor") },
-		func(h http.Header) { h.Set(routeHeader, token) },
+		func(h http.Header) { h.Set(routeHeader, signingKey) },
 	} {
 		r := request()
 		modify(r.Header)
@@ -142,13 +145,13 @@ func TestHTTPRequiresSignature(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token := strings.Repeat("a", 32)
+	signingKey := strings.Repeat("a", 32)
 	for _, ttl := range []time.Duration{0, -time.Minute, 100 * time.Millisecond} {
-		if _, err := adapter.EnableDaemonProxy("http://adapter:8080", token, ttl, http.DefaultTransport); err == nil {
+		if _, err := adapter.EnableDaemonProxy("http://adapter:8080", signingKey, ttl, http.DefaultTransport); err == nil {
 			t.Fatal("invalid signature TTL accepted")
 		}
 	}
-	handler, err := adapter.EnableDaemonProxy("http://adapter:8080", token, DefaultSignatureTTL, http.DefaultTransport)
+	handler, err := adapter.EnableDaemonProxy("http://adapter:8080", signingKey, DefaultSignatureTTL, http.DefaultTransport)
 	if err != nil {
 		t.Fatal(err)
 	}

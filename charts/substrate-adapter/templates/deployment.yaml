@@ -1,4 +1,7 @@
 {{- $proxy := .Values.daemonProxy -}}
+{{- if and $proxy.enabled (eq $proxy.hmac.existingSecret .Values.auth.existingSecret) -}}
+{{- fail "daemonProxy.hmac.existingSecret must differ from auth.existingSecret" -}}
+{{- end -}}
 {{- $secret := and $proxy.enabled $proxy.tls.existingSecret -}}
 {{- if and $secret (not $proxy.tls.enabled) -}}
 {{- fail "daemonProxy.tls.existingSecret requires daemonProxy.tls.enabled" -}}
@@ -77,6 +80,11 @@ spec:
             {{- if .Values.daemonProxy.enabled }}
             - name: SUBSTRATE_DAEMON_PROXY_ORIGIN
               value: "{{ ternary "https" "http" $proxy.tls.enabled }}://{{ .Release.Name }}.{{ .Release.Namespace }}.svc:{{ ternary 8443 8080 $proxy.tls.enabled }}"
+            - name: SUBSTRATE_DAEMON_PROXY_HMAC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $proxy.hmac.existingSecret | quote }}
+                  key: {{ $proxy.hmac.key | quote }}
             - name: SUBSTRATE_DAEMON_PROXY_SIGNATURE_TTL
               value: {{ $proxy.signatureTTL | quote }}
             {{- if $secret }}

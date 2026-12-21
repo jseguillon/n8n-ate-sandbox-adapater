@@ -81,6 +81,28 @@ To delete a cluster and its data, use `kind delete cluster --name n8n-ate-proxy`
 
 See the [runner manifest](docs/examples/substrate-remote/runner.yaml) and [adapter manifest](docs/examples/substrate-remote/workloads.yaml). Give the adapter ServiceAccount editor access only in its own Atespace. Mount the ATE API trust bundle and projected token, a gRPC server certificate and the shared adapter token. Allow only the adapter identity at router ingress. Match runner ID, CPU, memory and image digest to the adapter and template. The generated Go bindings in internal/pb come from the pinned service protocol.
 
+### Remote runner authentication
+
+Both ends of the gRPC link use the same raw token. The runner adds the `Bearer ` prefix to each call over TLS. Store only the value in the Secret.
+
+| Connection | Remote runner | Adapter |
+| --- | --- | --- |
+| gRPC address | `SANDBOX_RUNNER_REMOTE_ADAPTER_ADDR=substrate-remote-adapter.sandbox-system.svc:9443` | `SUBSTRATE_ADAPTER_LISTEN_ADDR=:9443` (default) |
+| gRPC trust | `SANDBOX_RUNNER_REMOTE_ADAPTER_CA_FILE=/ate/ca.crt` in Helm, `/adapter-ca/ca.crt` in the manifest | `SUBSTRATE_ADAPTER_TLS_CERT_FILE` and `SUBSTRATE_ADAPTER_TLS_KEY_FILE` serve the Service DNS certificate |
+| gRPC token | `SANDBOX_RUNNER_REMOTE_ADAPTER_TOKEN` | `SUBSTRATE_ADAPTER_TOKEN` |
+| Proxy route signing | Receives signed headers only | `SUBSTRATE_DAEMON_PROXY_HMAC_KEY` |
+
+Kind creates two independent Secrets. For a fresh standalone install, generate them in the target namespace before installing the chart.
+
+```sh
+openssl rand -hex 32 | tr -d '\n' | kubectl -n sandbox-system create secret generic substrate-remote-auth --from-file=token=/dev/stdin
+openssl rand -hex 32 | tr -d '\n' | kubectl -n sandbox-system create secret generic substrate-proxy-hmac --from-file=key=/dev/stdin
+```
+
+The [Helm chart](charts/substrate-adapter/README.md) references the first Secret through `auth.existingSecret` and `auth.tokenKey`. Proxy mode also requires `daemonProxy.hmac.existingSecret` and `daemonProxy.hmac.key`. Keep the second Secret accessible only to the adapter. Direct mode needs only the gRPC token. The adapter rejects a missing, short or reused signing key.
+
+**Rotation.** The pinned runner reads the token at startup. Updating the Secret alone cannot refresh it. Coordinate gRPC token changes on both sides with workspace owners because runner restarts can delete workspaces. Rotating only the signing key requires restarting the adapter. Previously cached signatures become invalid until the runner obtains fresh endpoints. The 15-minute TTL applies only to route signatures.
+
 ## Daemon proxy
 
 The Kind scripts enable proxy mode. The [Helm chart](charts/substrate-adapter/README.md) keeps direct mode as its default for existing installations.

@@ -2,6 +2,7 @@
 package main
 
 import (
+	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/jseguillon/n8n-ate-sandbox-adapater/internal/substrateadapter"
@@ -39,11 +41,15 @@ func routerTransport(roots *x509.CertPool, bundle string) (*http.Transport, erro
 	return transport, nil
 }
 
-func serve(server *grpc.Server, listener net.Listener, adapter *substrateadapter.Server, serverTLS *tls.Config, roots *x509.CertPool, token string) error {
+func serve(server *grpc.Server, listener net.Listener, adapter *substrateadapter.Server, serverTLS *tls.Config, roots *x509.CertPool, bearerToken string) error {
 	defer func() { _ = listener.Close() }()
 	origin := os.Getenv("SUBSTRATE_DAEMON_PROXY_ORIGIN")
 	if origin == "" {
 		return server.Serve(listener)
+	}
+	key, err := proxySigningKey(bearerToken)
+	if err != nil {
+		return err
 	}
 	transport, err := routerTransport(roots, os.Getenv("SUBSTRATE_ROUTER_CLIENT_BUNDLE"))
 	if err != nil {
@@ -57,7 +63,7 @@ func serve(server *grpc.Server, listener net.Listener, adapter *substrateadapter
 			return fmt.Errorf("invalid proxy signature TTL: %w", err)
 		}
 	}
-	handler, err := adapter.EnableDaemonProxy(origin, token, ttl, transport)
+	handler, err := adapter.EnableDaemonProxy(origin, key, ttl, transport)
 	if err != nil {
 		return err
 	}
@@ -109,4 +115,13 @@ func proxyTLSConfig(scheme string, serverTLS *tls.Config, certPath, keyPath stri
 	default:
 		return nil, fmt.Errorf("unsupported proxy scheme")
 	}
+}
+
+// Reject accidental reuse even when two different Secrets contain the same value.
+func proxySigningKey(bearerToken string) (string, error) {
+	key := os.Getenv("SUBSTRATE_DAEMON_PROXY_HMAC_KEY")
+	if len(key) < 32 || strings.TrimSpace(key) != key || subtle.ConstantTimeCompare([]byte(key), []byte(bearerToken)) == 1 {
+		return "", fmt.Errorf("set SUBSTRATE_DAEMON_PROXY_HMAC_KEY to an independent key of at least 32 bytes without surrounding whitespace")
+	}
+	return key, nil
 }

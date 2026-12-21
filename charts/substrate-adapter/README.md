@@ -19,6 +19,7 @@ Use a fresh release name. Installing over objects managed by the manifest script
 kubectl create namespace sandbox-system
 kubectl label namespace sandbox-system ate.dev/api-access=true
 openssl rand -hex 32 | tr -d '\n' | kubectl -n sandbox-system create secret generic substrate-remote-auth --from-file=token=/dev/stdin
+openssl rand -hex 32 | tr -d '\n' | kubectl -n sandbox-system create secret generic substrate-proxy-hmac --from-file=key=/dev/stdin
 helm upgrade --install substrate-remote-adapter ./charts/substrate-adapter \
   --namespace sandbox-system --wait --timeout 3m \
   --set-string ate.atespace=ci-workspaces \
@@ -36,6 +37,9 @@ Skip creation of resources you already provisioned. The [values](values.yaml) su
 daemonProxy:
   enabled: true
   signatureTTL: 15m
+  hmac:
+    existingSecret: substrate-proxy-hmac
+    key: key
   tls:
     enabled: true
     existingSecret: ""  # Reuse the projected Service DNS certificate
@@ -52,6 +56,10 @@ For custom PKI, create a standard TLS Secret with `kubectl create secret tls pro
 HTTP can run behind an Istio sidecar enforcing mTLS or on an isolated test network. Without transport encryption, commands and credentials are visible in transit. HMAC always authenticates the route, including the origin and expiry. It does not sign the body or prevent replay within the validity period. The gRPC listener and outbound ATE mTLS stay enabled in every proxy mode.
 
 Use a positive whole-second duration such as `30s`, `15m` or `2h`. The upstream runner caches the endpoint and does not refresh on expiry. Active sessions longer than the TTL can lose access until suspension and resume. Existing streams continue.
+
+### Signing key
+
+Use two independent Secrets as shown above. The runner and adapter share `substrate-remote-auth/token` for gRPC. Only the adapter receives `substrate-proxy-hmac/key` as `SUBSTRATE_DAEMON_PROXY_HMAC_KEY` in proxy mode. The value must have at least 32 bytes, no surrounding whitespace and differ from the gRPC token. Keep key material out of Helm values. Create this additional Secret before upgrading an existing proxy. Cached signatures made with the old key will fail until the runner receives fresh endpoints. See [rotation details](../../README.md#remote-runner-authentication).
 
 ## Identity and rotation
 

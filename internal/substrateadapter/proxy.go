@@ -47,7 +47,7 @@ func (p *daemonProxy) valid(target, value string) bool {
 }
 
 // EnableDaemonProxy must run before the first gRPC request.
-func (s *Server) EnableDaemonProxy(origin, token string, ttl time.Duration, transport http.RoundTripper) (http.Handler, error) {
+func (s *Server) EnableDaemonProxy(origin, signingKey string, ttl time.Duration, transport http.RoundTripper) (http.Handler, error) {
 	endpoint, err := url.Parse(origin)
 	if err != nil {
 		return nil, errors.New("invalid daemon proxy origin")
@@ -56,14 +56,14 @@ func (s *Server) EnableDaemonProxy(origin, token string, ttl time.Duration, tran
 	if endpoint.Hostname() == "" || endpoint.User != nil || endpoint.Path != "" || strings.ContainsAny(origin, "?#") || !validPort {
 		return nil, errors.New("expected proxy Service origin with https on 8443 or http on 8080")
 	}
-	if len(token) < 32 || ttl < time.Second || ttl%time.Second != 0 || transport == nil {
-		return nil, errors.New("expected shared token, a positive whole-second signature TTL and router transport")
+	if len(signingKey) < 32 || ttl < time.Second || ttl%time.Second != 0 || transport == nil {
+		return nil, errors.New("expected HMAC key, a positive whole-second signature TTL and router transport")
 	}
 	router, err := url.Parse(s.router)
 	if err != nil || router.Host == endpoint.Host {
 		return nil, errors.New("expected distinct router and proxy origins")
 	}
-	proxy := &daemonProxy{origin: origin, key: []byte(token), ttl: ttl}
+	proxy := &daemonProxy{origin: origin, key: []byte(signingKey), ttl: ttl}
 	proxy.upstream = &httputil.ReverseProxy{
 		Transport: transport, FlushInterval: -1,
 		Rewrite: func(req *httputil.ProxyRequest) {

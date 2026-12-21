@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -62,5 +63,22 @@ func TestProxyTLSModes(t *testing.T) {
 		if _, err = proxyTLSConfig(options[0], base, options[1], options[2]); err == nil {
 			t.Fatal("invalid TLS settings accepted")
 		}
+	}
+}
+
+func TestIndependentProxyKey(t *testing.T) {
+	const name = "SUBSTRATE_DAEMON_PROXY_HMAC_KEY"
+	bearer := strings.Repeat("b", 64)
+	key := strings.Repeat("k", 64)
+	for _, bad := range []string{"", "short", bearer, key + "\n"} {
+		t.Setenv(name, bad)
+		if _, err := proxySigningKey(bearer); err == nil {
+			t.Fatal("accepted missing, invalid or shared HMAC key")
+		}
+	}
+	t.Setenv(name, key)
+	got, err := proxySigningKey(bearer)
+	if err != nil || got != key {
+		t.Fatal("independent key rejected")
 	}
 }

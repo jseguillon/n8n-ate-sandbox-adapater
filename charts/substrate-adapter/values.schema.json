@@ -9,10 +9,19 @@
   "properties": {
     "daemonProxy": {
       "type": "object",
-      "required": ["enabled", "signatureTTL", "tls"],
+      "required": ["enabled", "signatureTTL", "tls", "hmac"],
       "additionalProperties": false,
       "properties": {
         "enabled": {"type": "boolean"},
+        "hmac": {
+          "type": "object",
+          "required": ["existingSecret", "key"],
+          "additionalProperties": false,
+          "properties": {
+            "existingSecret": {"$ref": "#/definitions/text"},
+            "key": {"$ref": "#/definitions/text"}
+          }
+        },
         "signatureTTL": {"type": "string", "pattern": "^([0-9]+[hms])+$", "not": {"pattern": "^(0+[hms])+$"}},
         "tls": {
           "type": "object",

@@ -83,7 +83,12 @@ case "$namespace" in
 		bash scripts/bootstrap-substrate-remote-kind.sh
 	;;
 esac
-secrets=(substrate-remote-auth "$RUNNER_REGISTRATION_SECRET" "$RUNNER_TLS_SECRET")
+# Keep the signing key stable across upgrades without changing the runner credentials.
+if [[ -z $("${kubectl_cmd[@]}" -n "$SERVICE_NS" get secret substrate-proxy-hmac --ignore-not-found -o name) ]]; then
+	openssl rand -hex 32 | tr -d '\n' |
+		"${kubectl_cmd[@]}" -n "$SERVICE_NS" create secret generic substrate-proxy-hmac --from-file=key=/dev/stdin
+fi
+secrets=(substrate-proxy-hmac substrate-remote-auth "$RUNNER_REGISTRATION_SECRET" "$RUNNER_TLS_SECRET")
 if [[ $deploy_mode == manifest ]]; then secrets+=(substrate-remote-tls); fi
 for secret in "${secrets[@]}"; do
 	if ! "${kubectl_cmd[@]}" -n "$SERVICE_NS" get secret "$secret" -o name >/dev/null; then

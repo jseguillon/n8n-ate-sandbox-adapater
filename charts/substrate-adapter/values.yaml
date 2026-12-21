@@ -46,6 +46,10 @@ affinity: {}
 daemonProxy:
   enabled: false
   signatureTTL: 15m
+  # The runner must never receive this Secret.
+  hmac:
+    existingSecret: substrate-proxy-hmac
+    key: key
   tls:
     enabled: true
     # Empty reuses the adapter server certificate. Supply a kubernetes.io/tls Secret for custom PKI.

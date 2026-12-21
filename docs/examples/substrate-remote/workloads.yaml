@@ -53,6 +53,9 @@ spec:
             - {name: SUBSTRATE_TOKEN_FILE, value: /ate/token}
             - {name: SUBSTRATE_ADAPTER_TLS_CERT_FILE, value: /adapter/tls.crt}
             - {name: SUBSTRATE_ADAPTER_TLS_KEY_FILE, value: /adapter/tls.key}
+            - name: SUBSTRATE_DAEMON_PROXY_HMAC_KEY
+              valueFrom:
+                secretKeyRef: {name: substrate-proxy-hmac, key: key}
             - name: SUBSTRATE_ADAPTER_TOKEN
               valueFrom:
                 secretKeyRef: {name: substrate-remote-auth, key: token}
