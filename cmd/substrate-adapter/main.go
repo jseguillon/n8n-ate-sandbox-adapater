@@ -115,7 +115,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	return server.Serve(listener)
+	return serve(server, listener, adapter, serverTLS, roots, token)
 }
 
 // Kubernetes replaces the projected bundle while the adapter is running.

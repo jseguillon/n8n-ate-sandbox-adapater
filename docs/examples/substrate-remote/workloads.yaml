@@ -12,6 +12,7 @@ spec:
   selector: {app: substrate-remote-adapter}
   ports:
     - {name: grpc, port: 9443}
+    - {name: daemon, port: 8443}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -35,6 +36,7 @@ spec:
           image: "${ADAPTER_IMAGE}"
           ports:
             - {name: grpc, containerPort: 9443}
+            - {name: daemon, containerPort: 8443}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
@@ -45,17 +47,27 @@ spec:
             - {name: SUBSTRATE_ACTOR_TEMPLATE, value: "${ACTOR_TEMPLATE}"}
             - {name: SUBSTRATE_API_ENDPOINT, value: "${ATE_API_ENDPOINT}"}
             - {name: SUBSTRATE_ROUTER_ORIGIN, value: "${ROUTER_ORIGIN}"}
+            - {name: SUBSTRATE_DAEMON_PROXY_ORIGIN, value: "https://substrate-remote-adapter.${SERVICE_NS}.svc:8443"}
+            - {name: SUBSTRATE_ROUTER_CLIENT_BUNDLE, value: /ate/router.pem}
             - {name: SUBSTRATE_CA_FILE, value: /ate/ca.crt}
             - {name: SUBSTRATE_TOKEN_FILE, value: /ate/token}
             - {name: SUBSTRATE_ADAPTER_TLS_CERT_FILE, value: /adapter/tls.crt}
             - {name: SUBSTRATE_ADAPTER_TLS_KEY_FILE, value: /adapter/tls.key}
+            - name: SUBSTRATE_DAEMON_PROXY_HMAC_KEY
+              valueFrom:
+                secretKeyRef: {name: substrate-proxy-hmac, key: key}
             - name: SUBSTRATE_ADAPTER_TOKEN
               valueFrom:
                 secretKeyRef: {name: substrate-remote-auth, key: token}
+            - {name: SUBSTRATE_DAEMON_PROXY_TLS_CERT_FILE, value: /proxy-tls/tls.crt}
+            - {name: SUBSTRATE_DAEMON_PROXY_TLS_KEY_FILE, value: /proxy-tls/tls.key}
           volumeMounts:
+            - {name: proxy-tls, mountPath: /proxy-tls, readOnly: true}
             - {name: identity, mountPath: /ate, readOnly: true}
             - {name: tls, mountPath: /adapter, readOnly: true}
       volumes:
+        - name: proxy-tls
+          secret: {secretName: substrate-proxy-tls}
         - name: tls
           secret: {secretName: substrate-remote-tls}
         - name: identity
@@ -66,3 +78,7 @@ spec:
                   signerName: servicedns.podcert.ate.dev/identity
                   labelSelector: {matchLabels: {podcert.ate.dev/canarying: live}}
                   path: ca.crt
+              - podCertificate:
+                  signerName: podidentity.podcert.ate.dev/identity
+                  credentialBundlePath: router.pem
+                  keyType: ECDSAP256

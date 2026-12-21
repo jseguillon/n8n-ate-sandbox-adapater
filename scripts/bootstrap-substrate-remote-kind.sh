@@ -77,7 +77,7 @@ fi
 			deploy ate-system --kind --kind-cluster-name "$KIND_CLUSTER" --namespace ate-system \
 			--image-repo "$ate_images" --image-tag "$ate_version" --sandbox-classes=gvisor \
 			--credential-provider='{"enabled":false}' \
-			--ingress-allowed-spiffe-ids="spiffe://cluster.local/ns/$SERVICE_NS/sa/substrate-remote-runner" \
+			--ingress-allowed-spiffe-ids="spiffe://cluster.local/ns/$SERVICE_NS/sa/substrate-remote-adapter" \
 			--rollout-timeout 8m
 		k -n ate-system wait --for=condition=complete job/rustfs-bucket-init --timeout=3m
 		k label namespace "$SERVICE_NS" "$setup_label=platform-ready" --overwrite

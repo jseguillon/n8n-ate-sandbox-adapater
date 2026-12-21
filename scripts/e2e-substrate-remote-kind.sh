@@ -27,9 +27,9 @@ fi
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
 work=$(mktemp -d)
-export SERVICE_DIR="${SERVICE_DIR:-$root/../n8n-sandbox-service-substrate}"
+export SERVICE_DIR="${SERVICE_DIR:-}"
 rev=$(cat sandbox-service.rev)
-if [[ ! -d $SERVICE_DIR ]]; then
+if [[ -z $SERVICE_DIR ]]; then
 	export SERVICE_DIR="$work/service"
 	bash scripts/checkout-service.sh "$SERVICE_DIR"
 elif [[ $(git -C "$SERVICE_DIR" rev-parse HEAD) != "$rev" ]]; then
@@ -49,11 +49,13 @@ artifacts="${RUNNER_TEMP:-$work}/substrate-kind-diagnostics"
 mkdir -p "$artifacts"
 export KUBECONFIG="$work/kubeconfig"
 if $local_run; then
-	export KIND_CLUSTER=n8n-ate
+	export KIND_CLUSTER=n8n-ate-proxy
+	api_port=18186
+	image_path=n8n-proxy
 	if [[ $deploy_mode == helm ]]; then
-		KIND_CLUSTER=n8n-ate-helm
-		api_port=18081
-		image_path=n8n-helm
+		KIND_CLUSTER=n8n-ate-proxy-helm
+		api_port=18185
+		image_path=n8n-proxy-helm
 	fi
 	worker_count=${ATE_WORKER_COUNT:-3}
 else
@@ -183,7 +185,7 @@ else
 			deploy ate-system --kind --kind-cluster-name "$KIND_CLUSTER" --namespace ate-system \
 			--image-repo "$ate_images" --image-tag "$ate_version" --sandbox-classes=gvisor \
 			--credential-provider='{"enabled":false}' \
-			--ingress-allowed-spiffe-ids="spiffe://cluster.local/ns/$SERVICE_NS/sa/substrate-remote-runner" \
+			--ingress-allowed-spiffe-ids="spiffe://cluster.local/ns/$SERVICE_NS/sa/substrate-remote-adapter" \
 			--rollout-timeout 8m
 	)
 	k -n ate-system wait --for=condition=complete job/rustfs-bucket-init --timeout=3m
@@ -440,7 +442,7 @@ echo 'PASS: original Actor reached SUSPENDED'
 third=$(create third public)
 request exec-third -H 'Content-Type: application/json' --data '{"command":"ls","timeout_ms":10000}' "$api_url/sandboxes/$third/executions"
 jq -es 'any(.[]; .type == "exit" and .exit_code == 0)' "$artifacts/exec-third.log" >/dev/null
-api -X DELETE "$api_url/sandboxes/$third" >/dev/null
+$local_run || api -X DELETE "$api_url/sandboxes/$third" >/dev/null
 check_file read-left-after-resume "$left" "$left_marker"
 actor >"$artifacts/actor-after-resume.json"
 jq -e --arg uid "$left_uid" '.metadata.uid == $uid and .status.state == "ACTOR_STATE_RUNNING"' "$artifacts/actor-after-resume.json" >/dev/null ||
@@ -450,7 +452,7 @@ jq -e --arg uid "$left_uid" '.metadata.uid == $uid and .status.state == "ACTOR_S
 	}
 check_file read-right-after-resume "$right" "$right_marker"
 
-api -X DELETE "$api_url/sandboxes/$left" >/dev/null
-api -X DELETE "$api_url/sandboxes/$right" >/dev/null
-echo 'PASS: isolated workspace routing, streamed exec, suspend/resume with the same Actor and file, and API deletion.'
+$local_run || api -X DELETE "$api_url/sandboxes/$left" >/dev/null
+$local_run || api -X DELETE "$api_url/sandboxes/$right" >/dev/null
+echo 'PASS: isolated workspace routing, streamed exec, suspend/resume with the same Actor and file.'
 echo '::endgroup::'
