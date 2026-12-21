@@ -74,6 +74,7 @@ func (s *Server) endpoint(ref *ate.ObjectRef) *pb.DaemonEndpoint {
 	target := ref.GetAtespace() + "/" + ref.GetName()
 	endpoint := &pb.DaemonEndpoint{BaseUrl: s.router, Headers: map[string]string{targetHeader: target}}
 	if s.proxy != nil {
+		// The runner replays these headers on health checks and workspace requests.
 		endpoint.BaseUrl = s.proxy.origin
 		endpoint.Headers[routeHeader] = s.proxy.signature(target)
 	}

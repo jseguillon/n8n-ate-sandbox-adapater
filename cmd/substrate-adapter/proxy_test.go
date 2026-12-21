@@ -17,6 +17,7 @@ func TestRouterCertificateReload(t *testing.T) {
 	if _, err := routerTransport(roots, file); err == nil {
 		t.Fatal("missing client identity accepted")
 	}
+	// Use the test server key pair to reproduce the single PEM file projected by Kubernetes.
 	router := httptest.NewTLSServer(http.NotFoundHandler())
 	defer router.Close()
 	pair := router.TLS.Certificates[0]
@@ -39,6 +40,7 @@ func TestRouterCertificateReload(t *testing.T) {
 	if _, err = config.GetClientCertificate(nil); err != nil {
 		t.Fatal(err)
 	}
+	// Simulate a broken rotation. The next handshake must fail instead of using stale credentials.
 	if err = os.WriteFile(file, []byte("invalid"), 0600); err != nil {
 		t.Fatal(err)
 	}

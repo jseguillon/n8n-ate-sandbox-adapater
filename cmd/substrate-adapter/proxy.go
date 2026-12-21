@@ -15,6 +15,7 @@ import (
 )
 
 func routerTransport(roots *x509.CertPool, bundle string) (*http.Transport, error) {
+	// Read both credentials from the same projected bundle on each new mTLS handshake.
 	load := func(_ *tls.CertificateRequestInfo) (*tls.Certificate, error) {
 		data, err := os.ReadFile(bundle)
 		if err != nil {
@@ -26,6 +27,7 @@ func routerTransport(roots *x509.CertPool, bundle string) (*http.Transport, erro
 		}
 		return &pair, nil
 	}
+	// Fail startup if the initial PodIdentity is missing or invalid.
 	if _, err := load(nil); err != nil {
 		return nil, fmt.Errorf("read router client identity: %w", err)
 	}
@@ -56,6 +58,7 @@ func serve(server *grpc.Server, listener net.Listener, adapter *substrateadapter
 		return err
 	}
 	proxy := &http.Server{Handler: handler, TLSConfig: serverTLS.Clone(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 32768}
+	// If either listener fails, stop both so gRPC cannot advertise an unreachable proxy.
 	stopped := make(chan error, 2)
 	go func() { stopped <- proxy.ServeTLS(proxyListener, "", "") }()
 	go func() { stopped <- server.Serve(listener) }()

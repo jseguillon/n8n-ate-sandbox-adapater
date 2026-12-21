@@ -21,6 +21,7 @@ type daemonProxy struct {
 	upstream *httputil.ReverseProxy
 }
 
+// The signature authorizes one Actor at this proxy. It stays valid across requests until the shared key changes.
 func (p *daemonProxy) signature(target string) string {
 	mac := hmac.New(sha256.New, p.key)
 	mac.Write([]byte("n8n-ate-daemon-v1\x00" + p.origin + "\x00" + target))
@@ -43,6 +44,7 @@ func (s *Server) EnableDaemonProxy(origin, token string, transport http.RoundTri
 		Rewrite: func(req *httputil.ProxyRequest) {
 			req.SetURL(router)
 			req.Out.URL.RawQuery = req.In.URL.RawQuery
+			// Only the proxy needs the signature. Keep it and other caller credentials out of the workspace.
 			req.Out.Header = make(http.Header)
 			req.Out.Trailer = nil
 			req.Out.Header.Set(targetHeader, req.In.Header.Get(targetHeader))
@@ -59,6 +61,7 @@ func (s *Server) EnableDaemonProxy(origin, token string, transport http.RoundTri
 }
 
 func (p *daemonProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Reject duplicate headers so the proxy and router cannot select different Actors.
 	targets, signatures := r.Header.Values(targetHeader), r.Header.Values(routeHeader)
 	if len(targets) != 1 || len(signatures) != 1 || !hmac.Equal([]byte(signatures[0]), []byte(p.signature(targets[0]))) {
 		http.Error(w, "invalid daemon route", http.StatusForbidden)

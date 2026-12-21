@@ -12,6 +12,7 @@ func TestDaemonProxy(t *testing.T) {
 	const origin = "https://adapter.sandbox-system.svc:8443"
 	token := strings.Repeat("a", 32)
 	calls := make(chan string, 2)
+	// Stand in for the ATE router and inspect what crosses the proxy boundary.
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host == "attacker.invalid" {
 			t.Error("forwarded client host")
@@ -50,6 +51,7 @@ func TestDaemonProxy(t *testing.T) {
 	if endpoint.BaseUrl != origin || endpoint.Headers[routeHeader] == "" || endpoint.Headers[routeHeader] == token {
 		t.Fatal("invalid daemon endpoint")
 	}
+	// Replay the endpoint headers as the runner does, then add credentials that must stay local.
 	request := func() *http.Request {
 		r := httptest.NewRequest("PUT", "/files?path=%2Fa%26b", strings.NewReader("example"))
 		r.Host = "attacker.invalid"
@@ -62,6 +64,7 @@ func TestDaemonProxy(t *testing.T) {
 		r.Header.Set("X-Forwarded-For", "private")
 		return r
 	}
+	// Tamper with one header at a time. Every rejection must happen before the router sees a request.
 	for _, modify := range []func(http.Header){
 		func(h http.Header) { h.Del(routeHeader) },
 		func(h http.Header) { h.Add(routeHeader, "duplicate") },
@@ -80,6 +83,7 @@ func TestDaemonProxy(t *testing.T) {
 	if len(calls) != 0 {
 		t.Fatal("router called before verification")
 	}
+	// The original signed route must still deliver the file and return the upstream response.
 	w := httptest.NewRecorder()
 	proxy.ServeHTTP(w, request())
 	if w.Code != 201 || w.Body.String() != "saved" || len(calls) != 1 || <-calls != "space/"+ref.Name {
