@@ -7,7 +7,24 @@
   },
   "required": ["image", "runner", "ate", "auth", "serviceAccount"],
   "properties": {
-    "daemonProxy": {"type": "object", "required": ["enabled"], "additionalProperties": false, "properties": {"enabled": {"type": "boolean"}}},
+    "daemonProxy": {
+      "type": "object",
+      "required": ["enabled", "signatureTTL", "tls"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "signatureTTL": {"type": "string", "pattern": "^([0-9]+[hms])+$", "not": {"pattern": "^(0+[hms])+$"}},
+        "tls": {
+          "type": "object",
+          "required": ["enabled", "existingSecret"],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "existingSecret": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"}
+          }
+        }
+      }
+    },
     "runner": {
       "type": "object",
       "required": ["id", "capacity"],

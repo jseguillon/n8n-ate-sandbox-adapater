@@ -45,3 +45,8 @@ affinity: {}
 # Enable for upstream runners without daemon mTLS support.
 daemonProxy:
   enabled: false
+  signatureTTL: 15m
+  tls:
+    enabled: true
+    # Empty reuses the adapter server certificate. Supply a kubernetes.io/tls Secret for custom PKI.
+    existingSecret: ""

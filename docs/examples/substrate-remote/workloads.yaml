@@ -56,10 +56,15 @@ spec:
             - name: SUBSTRATE_ADAPTER_TOKEN
               valueFrom:
                 secretKeyRef: {name: substrate-remote-auth, key: token}
+            - {name: SUBSTRATE_DAEMON_PROXY_TLS_CERT_FILE, value: /proxy-tls/tls.crt}
+            - {name: SUBSTRATE_DAEMON_PROXY_TLS_KEY_FILE, value: /proxy-tls/tls.key}
           volumeMounts:
+            - {name: proxy-tls, mountPath: /proxy-tls, readOnly: true}
             - {name: identity, mountPath: /ate, readOnly: true}
             - {name: tls, mountPath: /adapter, readOnly: true}
       volumes:
+        - name: proxy-tls
+          secret: {secretName: substrate-proxy-tls}
         - name: tls
           secret: {secretName: substrate-remote-tls}
         - name: identity

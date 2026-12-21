@@ -13,7 +13,7 @@ spec:
       port: 9443
       targetPort: grpc
     {{- if .Values.daemonProxy.enabled }}
-    - name: daemon
-      port: 8443
+    - name: {{ ternary "https" "http" .Values.daemonProxy.tls.enabled }}-daemon
+      port: {{ ternary 8443 8080 .Values.daemonProxy.tls.enabled }}
       targetPort: daemon
     {{- end }}

@@ -1,3 +1,8 @@
+{{- $proxy := .Values.daemonProxy -}}
+{{- $secret := and $proxy.enabled $proxy.tls.existingSecret -}}
+{{- if and $secret (not $proxy.tls.enabled) -}}
+{{- fail "daemonProxy.tls.existingSecret requires daemonProxy.tls.enabled" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -41,7 +46,7 @@ spec:
               containerPort: 9443
             {{- if .Values.daemonProxy.enabled }}
             - name: daemon
-              containerPort: 8443
+              containerPort: {{ ternary 8443 8080 $proxy.tls.enabled }}
             {{- end }}
           readinessProbe:
             tcpSocket:
@@ -71,7 +76,15 @@ spec:
               value: {{ .Values.ate.apiEndpoint | quote }}
             {{- if .Values.daemonProxy.enabled }}
             - name: SUBSTRATE_DAEMON_PROXY_ORIGIN
-              value: "https://{{ .Release.Name }}.{{ .Release.Namespace }}.svc:8443"
+              value: "{{ ternary "https" "http" $proxy.tls.enabled }}://{{ .Release.Name }}.{{ .Release.Namespace }}.svc:{{ ternary 8443 8080 $proxy.tls.enabled }}"
+            - name: SUBSTRATE_DAEMON_PROXY_SIGNATURE_TTL
+              value: {{ $proxy.signatureTTL | quote }}
+            {{- if $secret }}
+            - name: SUBSTRATE_DAEMON_PROXY_TLS_CERT_FILE
+              value: /proxy-tls/tls.crt
+            - name: SUBSTRATE_DAEMON_PROXY_TLS_KEY_FILE
+              value: /proxy-tls/tls.key
+            {{- end }}
             - name: SUBSTRATE_ROUTER_CLIENT_BUNDLE
               value: /ate/router.pem
             {{- end }}
@@ -92,7 +105,19 @@ spec:
                   key: {{ .Values.auth.tokenKey | quote }}
           volumeMounts:
             - {name: identity, mountPath: /ate, readOnly: true}
+            {{- if $secret }}
+            - {name: proxy-tls, mountPath: /proxy-tls, readOnly: true}
+            {{- end }}
       volumes:
+        {{- if $secret }}
+        - name: proxy-tls
+          secret:
+            secretName: {{ $secret | quote }}
+            defaultMode: 0440
+            items:
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+        {{- end }}
         - name: identity
           projected:
             defaultMode: 0440

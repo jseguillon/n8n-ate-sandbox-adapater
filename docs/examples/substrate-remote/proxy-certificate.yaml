@@ -1,0 +1,38 @@
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: substrate-proxy-bootstrap
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: substrate-proxy-root
+spec:
+  isCA: true
+  commonName: Kind daemon proxy CA
+  secretName: substrate-proxy-root
+  duration: 8760h
+  issuerRef:
+    name: substrate-proxy-bootstrap
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: substrate-proxy-issuer
+spec:
+  ca:
+    secretName: substrate-proxy-root
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: substrate-proxy-server
+spec:
+  secretName: substrate-proxy-tls
+  dnsNames:
+    - substrate-remote-adapter.${SERVICE_NS}.svc
+  usages: ["digital signature", "server auth"]
+  issuerRef:
+    name: substrate-proxy-issuer

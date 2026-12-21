@@ -58,13 +58,16 @@ spec:
                 secretKeyRef: {name: substrate-remote-auth, key: token}
             - {name: SANDBOX_RUNNER_REMOTE_ADAPTER_CA_FILE, value: /adapter-ca/ca.crt}
             - {name: SANDBOX_RUNNER_REMOTE_SANDBOX_IMAGE, value: "${SANDBOX_IMAGE}"}
-            - {name: SSL_CERT_FILE, value: /adapter-ca/ca.crt}
+            - {name: SSL_CERT_FILE, value: /proxy-ca/ca.crt}
           volumeMounts:
+            - {name: proxy-ca, mountPath: /proxy-ca, readOnly: true}
             - {name: identity, mountPath: /ate, readOnly: true}
             - {name: adapter-ca, mountPath: /adapter-ca, readOnly: true}
             - {name: runner-tls, mountPath: /runner-tls, readOnly: true}
             - {name: data, mountPath: /var/sandboxes}
       volumes:
+        - name: proxy-ca
+          configMap: {name: substrate-proxy-trust, optional: true}
         - name: adapter-ca
           secret:
             secretName: substrate-remote-tls

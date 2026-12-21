@@ -113,11 +113,33 @@ else
 	kind load docker-image --name "$KIND_CLUSTER" "$ADAPTER_IMAGE" "$RUNNER_IMAGE"
 fi
 
+proxy_tls=${DAEMON_PROXY_TLS_ENABLED:-true}
+proxy_secret=
+case "$proxy_tls" in
+true)
+	KUBECONFIG="$kubeconfig" KIND_CLUSTER="$KIND_CLUSTER" bash scripts/kind-proxy-cert.sh
+	proxy_secret=substrate-proxy-tls
+	;;
+false)
+	if [[ $deploy_mode != helm ]]; then
+		echo "Use --helm for a plain HTTP daemon proxy" >&2
+		exit 1
+	fi
+	;;
+*)
+	echo "DAEMON_PROXY_TLS_ENABLED must be true or false" >&2
+	exit 1
+	;;
+esac
+
 if [[ $deploy_mode == helm ]]; then
 	helm upgrade --install substrate-remote-adapter charts/substrate-adapter \
 		--kubeconfig "$kubeconfig" --kube-context "kind-$KIND_CLUSTER" --namespace "$SERVICE_NS" \
 		--set-string image.repository="${adapter_ref%:*}" --set-string image.digest="${ADAPTER_IMAGE##*@}" \
-		--set daemonProxy.enabled=true --set-string runner.id="$RUNNER_ID" --set-string ate.atespace="$ATESPACE" \
+		--set daemonProxy.enabled=true --set daemonProxy.tls.enabled="$proxy_tls" \
+		--set-string daemonProxy.tls.existingSecret="$proxy_secret" \
+		--set-string daemonProxy.signatureTTL="${DAEMON_PROXY_SIGNATURE_TTL:-15m}" \
+		--set-string runner.id="$RUNNER_ID" --set-string ate.atespace="$ATESPACE" \
 		--set-string ate.actorTemplate="$ACTOR_TEMPLATE" --set-string ate.apiEndpoint="$ATE_API_ENDPOINT" \
 		--set-string ate.tokenAudience="$ATE_TOKEN_AUDIENCE" --set-string ate.routerOrigin="$ROUTER_ORIGIN" \
 		--wait --timeout 3m

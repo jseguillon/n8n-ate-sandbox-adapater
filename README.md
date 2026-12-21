@@ -87,8 +87,16 @@ The Kind scripts enable proxy mode. The [Helm chart](charts/substrate-adapter/RE
 
 1. The runner connects to the adapter on gRPC port 9443 using TLS and the shared token.
 2. On creation and resume the adapter returns `SUBSTRATE_DAEMON_PROXY_ORIGIN`, for example `https://substrate-remote-adapter.sandbox-system.svc:8443`. The runner trusts the Service certificate through `SSL_CERT_FILE`. It sends `ate-target-actor` and `X-N8n-Actor-Authorization` on daemon requests including health checks.
-3. The adapter verifies the HMAC bound to the endpoint and Actor. It forwards the routing header and content type to the fixed HTTPS `SUBSTRATE_ROUTER_ORIGIN`. The signature stays inside the runner-to-adapter connection. Keep endpoint headers secret. A signature is reusable for that route until the shared token changes.
+3. The adapter verifies the HMAC bound to the endpoint and Actor. It forwards the routing header and content type to the fixed HTTPS `SUBSTRATE_ROUTER_ORIGIN`. The signature stays inside the runner-to-adapter connection. Keep endpoint headers secret. The signature covers its expiry and is reusable until then.
 4. The adapter reads the projected PodIdentity bundle from `SUBSTRATE_ROUTER_CLIENT_BUNDLE` on each new upstream TLS handshake. Allow `spiffe://cluster.local/ns/sandbox-system/sa/substrate-remote-adapter` at ATE ingress for the example deployment. Limit access to the adapter ports to trusted runners.
+
+### Transport and signature lifetime
+
+Kind installs cert-manager v1.22.0 by default. A [namespaced issuer](docs/examples/substrate-remote/proxy-certificate.yaml) provides the proxy server Secret. The runner mounts only the public CA at `/proxy-ca/ca.crt`. gRPC uses its own trust bundle. The [chart](charts/substrate-adapter/README.md#daemon-proxy-options) also supports an operator-provided Secret and the ATE Service DNS certificate without cert-manager.
+
+For a **fresh** HTTP test cluster, run `DAEMON_PROXY_TLS_ENABLED=false ./scripts/deploy-kind.sh --helm`. This skips cert-manager and advertises HTTP on port 8080. Protect this path with a mesh or use an isolated test network. Plain HTTP exposes commands, files and replayable route credentials. The adapter still requires a valid HMAC and uses mTLS to the router.
+
+**The default signature lifetime is 15 minutes.** Set `DAEMON_PROXY_SIGNATURE_TTL` in the Helm Kind script or `SUBSTRATE_DAEMON_PROXY_SIGNATURE_TTL` on the adapter. Each request is checked when it starts. Existing streams can finish. The pinned runner caches headers until suspension, so new requests on a continuously active workspace can fail with HTTP 403 at the proxy after expiry. Choose a lifetime longer than the expected active session. Resume provides new headers. Old signatures without an expiry are rejected.
 
 Keep `SUBSTRATE_DAEMON_PROXY_ORIGIN` unset for direct routing with a runner that can present its own mTLS certificate. Use a fresh deployment when changing modes because runners cache endpoints.
 
