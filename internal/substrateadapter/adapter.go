@@ -26,6 +26,7 @@ var label = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 // Server is a single-runner adapter backed by a dedicated ActorTemplate.
 type Server struct {
 	pb.UnimplementedRemoteRuntimeServer
+	proxy                                                       *daemonProxy
 	control                                                     ate.ControlClient
 	space, template, previousTemplate, runnerID, prefix, router string
 	capacity                                                    int32
@@ -70,7 +71,13 @@ func (s *Server) ref(id string) (*ate.ObjectRef, error) {
 	return &ate.ObjectRef{Atespace: s.space, Name: s.prefix + id}, nil
 }
 func (s *Server) endpoint(ref *ate.ObjectRef) *pb.DaemonEndpoint {
-	return &pb.DaemonEndpoint{BaseUrl: s.router, Headers: map[string]string{"ate-target-actor": ref.GetAtespace() + "/" + ref.GetName()}}
+	target := ref.GetAtespace() + "/" + ref.GetName()
+	endpoint := &pb.DaemonEndpoint{BaseUrl: s.router, Headers: map[string]string{targetHeader: target}}
+	if s.proxy != nil {
+		endpoint.BaseUrl = s.proxy.origin
+		endpoint.Headers[routeHeader] = s.proxy.signature(target)
+	}
+	return endpoint
 }
 func (s *Server) owns(actor *ate.Actor) bool {
 	name := strings.TrimPrefix(actor.GetMetadata().GetName(), webPrefix)

@@ -41,3 +41,7 @@ podAnnotations: {}
 nodeSelector: {}
 tolerations: []
 affinity: {}
+
+# Enable for upstream runners without daemon mTLS support.
+daemonProxy:
+  enabled: false

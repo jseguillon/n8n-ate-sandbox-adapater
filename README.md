@@ -1,12 +1,12 @@
 # Agent Substrate adapter for n8n Sandbox Service
 
-This Go adapter implements the remote workspace lifecycle over authenticated gRPC. Each workspace maps to one Actor. The remote runner sends HTTPS requests directly to the ATE router with its projected client certificate and the adapter's `ate-target-actor` header. The adapter has no workspace HTTP listener.
+This Go adapter implements the remote workspace lifecycle over authenticated gRPC. Each workspace maps to one Actor. The unmodified remote runner sends HTTPS requests to the adapter's [daemon proxy](#daemon-proxy). The adapter presents its projected PodIdentity certificate to the ATE router over mTLS.
 
 ## Implementation plan
 
 Checked items are available on `main`.
 
-- [x] **Proof of concept.** Run stock n8n with a [custom Sandbox Service build](sandbox-service.rev) that supports mTLS from the remote runner to the ATE router and workspace stop and resume.
+- [x] **Proof of concept.** Run stock n8n with a custom Sandbox Service build that supports mTLS from the remote runner to the ATE router and workspace stop and resume.
 - [ ] **Unmodified upstream Sandbox Service.** Use an upstream release with the remote runner image, daemon mTLS and stop/start support. Validate the same Kind deployment without a custom merge.
 - [ ] **Adapter scalability.** Allow independent workspaces to suspend and resume concurrently while protecting each workspace and enforcing capacity within one adapter process.
 - [ ] **mTLS from the remote runner to the adapter.** Verify the runner’s projected ATE client certificate and SPIFFE identity on the gRPC connection. Keep bearer authentication enabled.
@@ -23,11 +23,11 @@ For a separate full-stack Kind deployment with Helm 3.19.4, run the following co
 ./scripts/deploy-kind.sh --helm
 ```
 
-This creates `n8n-ate-helm` with stock n8n, Sandbox Service, the remote runner and ATE. Helm manages only the adapter. The test uses local port 18081 and shares the registry on port 5001 under a separate image path. To access this instance alongside the manifest deployment, use a separate shell.
+This creates `n8n-ate-proxy-helm` with stock n8n, Sandbox Service, the remote runner and ATE. Helm manages only the adapter. The test uses local port 18185 and shares the registry on port 5001 under a separate image path. To access this instance alongside the manifest deployment, use a separate shell.
 
 ```sh
 export KUBECONFIG=$(mktemp)
-kind get kubeconfig --name n8n-ate-helm > "$KUBECONFIG"
+kind get kubeconfig --name n8n-ate-proxy-helm > "$KUBECONFIG"
 helm status substrate-remote-adapter -n sandbox-system
 kubectl -n sandbox-system port-forward deployment/n8n 5679:5678
 ```
@@ -36,13 +36,13 @@ Open http://localhost:5679. Rerunning the script rebuilds the adapter and runner
 
 ## Use the adapter with an existing cluster
 
-Use a Sandbox Service remote runner with daemon mTLS and start/stop support. See [the tested revision](sandbox-service.rev) and [the checkout script](scripts/checkout-service.sh) for the exact protocol version.
+Use a Sandbox Service remote runner with start/stop and endpoint header support. See [the tested revision](sandbox-service.rev) and [the checkout script](scripts/checkout-service.sh) for the exact protocol version.
 
-Pull the adapter from a successful main build using the full Git commit SHA of that run.
+Build the adapter from this branch and publish it to your internal registry. The previous main image lacks the proxy.
 
 ```sh
-export ADAPTER_IMAGE="ghcr.io/jseguillon/n8n-ate-sandbox-adapater:${COMMIT_SHA:?Set COMMIT_SHA to the published revision}"
-docker pull "$ADAPTER_IMAGE"
+docker build -f Dockerfile.substrate-adapter -t "${ADAPTER_IMAGE:?Set ADAPTER_IMAGE to your registry and tag}" .
+docker push "$ADAPTER_IMAGE"
 ```
 
 1. Configure [destination filtering](#workspace-network-access) before connecting the runner. Provision an ATE WorkerPool and Atespace. Configure the [access policy](docs/examples/substrate-remote/access-policy.yaml) for the adapter ServiceAccount.
@@ -52,34 +52,45 @@ docker pull "$ADAPTER_IMAGE"
 
 ## Try the full stack on Kind
 
-Use a Linux Docker host with Go 1.27.5, Git, Make, Kind, kubectl, crane, jq or gojq, envsubst, OpenSSL, Python 3 and curl. Allow privileged Kind nodes and reserve ports 5001 and 18080. The script builds the API and remote runner from the service checkout and the adapter and workspace from this repository. It installs ATE v1.0.1 and stock n8n 3.5.4.
+Use a Linux Docker host with Go 1.27.5, Git, Make, Kind, kubectl, crane, jq or gojq, envsubst, OpenSSL, Python 3 and curl. Allow privileged Kind nodes and reserve ports 5001 and 18186. The script builds the API and remote runner from the service checkout and the adapter and workspace from this repository. It installs ATE v1.0.1 and stock n8n 3.5.4.
 
 ```sh
 make test
 ./scripts/deploy-kind.sh
 ```
 
-The script uses the sibling n8n-sandbox-service-substrate checkout at the commit in sandbox-service.rev. Set SERVICE_DIR to select another checkout. Without a checkout it reconstructs the pinned merge from the two public parent commits and checks the Git tree.
+The script fetches the [pinned upstream revision](sandbox-service.rev) of [PR 525](https://github.com/n8n-io/n8n-sandbox-service/pull/525). Alternatively set `SERVICE_DIR` to a clean checkout at that exact commit.
 
 [Dockerfile.workspace](Dockerfile.workspace) pins the official n8n sandbox image by digest and installs workflow SDK 1.5.2 for n8n 3.5.4. Match the SDK version when updating n8n. On a fresh install the script pushes the derived image to the Kind registry and passes its digest as `SANDBOX_IMAGE` to both the ActorTemplate and the runner. If you call `deploy-substrate-remote-kind.sh` directly, supply that same digest-pinned image reference.
 
-The Kind test checks offline DNS, public HTTPS and private IP denial. It installs the deployed Assistant manifest in an offline Actor, writes different files in two isolated workspaces, streams execution output, waits for an idle suspend and verifies the Actor UID and file after resume. It deletes its workspaces. A repeat run on an existing Kind deployment reuses the platform, API and workspace image and rebuilds the adapter and runner. Restarting the runner can delete its old workspaces.
+The Kind test checks offline DNS, public HTTPS and private IP denial. It installs the deployed Assistant manifest in an offline Actor, writes different files in two isolated workspaces, streams execution output, waits for an idle suspend and verifies the Actor UID and file after resume. Local test workspaces remain available for automatic suspension. A repeat run on an existing Kind deployment reuses the platform, API and workspace image and rebuilds the adapter and runner. Restarting the runner can delete its old workspaces.
 
 Open http://localhost:5678 after running these commands in a separate shell.
 
 ```sh
 export KUBECONFIG=$(mktemp)
-kind get kubeconfig --name n8n-ate > "$KUBECONFIG"
+kind get kubeconfig --name n8n-ate-proxy > "$KUBECONFIG"
 kubectl -n sandbox-system port-forward deployment/n8n 5678:5678
 ```
 
 Use `kubectl -n sandbox-system get pods` and `kubectl -n sandbox-system logs sts/substrate-remote-runner` to diagnose registration. For failed creates check the adapter logs, the WorkerPool in sandbox-workers, the template image digest and the router client identity. For an incomplete install inspect the cluster before removing it and retrying.
 
-To delete a cluster and its data, use `kind delete cluster --name n8n-ate` or `kind delete cluster --name n8n-ate-helm`. Keep the shared registry while either cluster uses it. The n8n database is ephemeral.
+To delete a cluster and its data, use `kind delete cluster --name n8n-ate-proxy` or `kind delete cluster --name n8n-ate-proxy-helm`. Keep the shared registry while either cluster uses it. The n8n database is ephemeral.
 
 ## Deployment contract
 
-See the [runner manifest](docs/examples/substrate-remote/runner.yaml) and [adapter manifest](docs/examples/substrate-remote/workloads.yaml). Give the adapter ServiceAccount editor access only in its own Atespace. Mount the ATE API trust bundle and projected token, a gRPC server certificate and the shared adapter token. Allow only the runner identity at router ingress. Match runner ID, CPU, memory and image digest to the adapter and template. The generated Go bindings in internal/pb come from the pinned service protocol.
+See the [runner manifest](docs/examples/substrate-remote/runner.yaml) and [adapter manifest](docs/examples/substrate-remote/workloads.yaml). Give the adapter ServiceAccount editor access only in its own Atespace. Mount the ATE API trust bundle and projected token, a gRPC server certificate and the shared adapter token. Allow only the adapter identity at router ingress. Match runner ID, CPU, memory and image digest to the adapter and template. The generated Go bindings in internal/pb come from the pinned service protocol.
+
+## Daemon proxy
+
+The Kind scripts enable proxy mode. The [Helm chart](charts/substrate-adapter/README.md) keeps direct mode as its default for existing installations.
+
+1. The runner connects to the adapter on gRPC port 9443 using TLS and the shared token.
+2. On creation and resume the adapter returns `SUBSTRATE_DAEMON_PROXY_ORIGIN`, for example `https://substrate-remote-adapter.sandbox-system.svc:8443`. The runner trusts the Service certificate through `SSL_CERT_FILE`. It sends `ate-target-actor` and `X-N8n-Actor-Authorization` on daemon requests including health checks.
+3. The adapter verifies the HMAC bound to the endpoint and Actor. It forwards the routing header and content type to the fixed HTTPS `SUBSTRATE_ROUTER_ORIGIN`. The signature stays inside the runner-to-adapter connection. Keep endpoint headers secret. A signature is reusable for that route until the shared token changes.
+4. The adapter reads the projected PodIdentity bundle from `SUBSTRATE_ROUTER_CLIENT_BUNDLE` on each new upstream TLS handshake. Allow `spiffe://cluster.local/ns/sandbox-system/sa/substrate-remote-adapter` at ATE ingress for the example deployment. Limit access to the adapter ports to trusted runners.
+
+Keep `SUBSTRATE_DAEMON_PROXY_ORIGIN` unset for direct routing with a runner that can present its own mTLS certificate. Use a fresh deployment when changing modes because runners cache endpoints.
 
 ## Idle suspension
 

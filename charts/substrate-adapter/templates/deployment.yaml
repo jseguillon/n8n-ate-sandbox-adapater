@@ -39,6 +39,10 @@ spec:
           ports:
             - name: grpc
               containerPort: 9443
+            {{- if .Values.daemonProxy.enabled }}
+            - name: daemon
+              containerPort: 8443
+            {{- end }}
           readinessProbe:
             tcpSocket:
               port: grpc
@@ -65,6 +69,12 @@ spec:
             {{- end }}
             - name: SUBSTRATE_API_ENDPOINT
               value: {{ .Values.ate.apiEndpoint | quote }}
+            {{- if .Values.daemonProxy.enabled }}
+            - name: SUBSTRATE_DAEMON_PROXY_ORIGIN
+              value: "https://{{ .Release.Name }}.{{ .Release.Namespace }}.svc:8443"
+            - name: SUBSTRATE_ROUTER_CLIENT_BUNDLE
+              value: /ate/router.pem
+            {{- end }}
             - name: SUBSTRATE_ROUTER_ORIGIN
               value: {{ .Values.ate.routerOrigin | quote }}
             - name: SUBSTRATE_CA_FILE
@@ -91,6 +101,12 @@ spec:
                   signerName: {{ .Values.ate.trustBundle.signerName | quote }}
                   keyType: ECDSAP256
                   credentialBundlePath: serving.pem
+              {{- if .Values.daemonProxy.enabled }}
+              - podCertificate:
+                  signerName: podidentity.podcert.ate.dev/identity
+                  keyType: ECDSAP256
+                  credentialBundlePath: router.pem
+              {{- end }}
               - serviceAccountToken:
                   audience: {{ .Values.ate.tokenAudience | quote }}
                   expirationSeconds: 3600

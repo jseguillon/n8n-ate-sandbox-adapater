@@ -117,7 +117,7 @@ if [[ $deploy_mode == helm ]]; then
 	helm upgrade --install substrate-remote-adapter charts/substrate-adapter \
 		--kubeconfig "$kubeconfig" --kube-context "kind-$KIND_CLUSTER" --namespace "$SERVICE_NS" \
 		--set-string image.repository="${adapter_ref%:*}" --set-string image.digest="${ADAPTER_IMAGE##*@}" \
-		--set-string runner.id="$RUNNER_ID" --set-string ate.atespace="$ATESPACE" \
+		--set daemonProxy.enabled=true --set-string runner.id="$RUNNER_ID" --set-string ate.atespace="$ATESPACE" \
 		--set-string ate.actorTemplate="$ACTOR_TEMPLATE" --set-string ate.apiEndpoint="$ATE_API_ENDPOINT" \
 		--set-string ate.tokenAudience="$ATE_TOKEN_AUDIENCE" --set-string ate.routerOrigin="$ROUTER_ORIGIN" \
 		--wait --timeout 3m

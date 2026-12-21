@@ -7,6 +7,7 @@
   },
   "required": ["image", "runner", "ate", "auth", "serviceAccount"],
   "properties": {
+    "daemonProxy": {"type": "object", "required": ["enabled"], "additionalProperties": false, "properties": {"enabled": {"type": "boolean"}}},
     "runner": {
       "type": "object",
       "required": ["id", "capacity"],

@@ -13,6 +13,8 @@ patches:
             containers:
               - name: runner
                 env:
+                  - name: SSL_CERT_FILE
+                    value: /ate/ca.crt
                   - name: SANDBOX_RUNNER_REMOTE_ADAPTER_CA_FILE
                     value: /ate/ca.crt
                 volumeMounts:

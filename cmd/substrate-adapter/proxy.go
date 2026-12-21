@@ -1,0 +1,66 @@
+// Serve the daemon endpoint with the adapter certificate and use PodIdentity upstream.
+package main
+
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/jseguillon/n8n-ate-sandbox-adapater/internal/substrateadapter"
+	"google.golang.org/grpc"
+)
+
+func routerTransport(roots *x509.CertPool, bundle string) (*http.Transport, error) {
+	load := func(_ *tls.CertificateRequestInfo) (*tls.Certificate, error) {
+		data, err := os.ReadFile(bundle)
+		if err != nil {
+			return nil, err
+		}
+		pair, err := tls.X509KeyPair(data, data)
+		if err != nil {
+			return nil, err
+		}
+		return &pair, nil
+	}
+	if _, err := load(nil); err != nil {
+		return nil, fmt.Errorf("read router client identity: %w", err)
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.DisableCompression = true
+	transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13, GetClientCertificate: load}
+	return transport, nil
+}
+
+func serve(server *grpc.Server, listener net.Listener, adapter *substrateadapter.Server, serverTLS *tls.Config, roots *x509.CertPool, token string) error {
+	defer func() { _ = listener.Close() }()
+	origin := os.Getenv("SUBSTRATE_DAEMON_PROXY_ORIGIN")
+	if origin == "" {
+		return server.Serve(listener)
+	}
+	transport, err := routerTransport(roots, os.Getenv("SUBSTRATE_ROUTER_CLIENT_BUNDLE"))
+	if err != nil {
+		return err
+	}
+	defer transport.CloseIdleConnections()
+	handler, err := adapter.EnableDaemonProxy(origin, token, transport)
+	if err != nil {
+		return err
+	}
+	proxyListener, err := net.Listen("tcp", ":8443")
+	if err != nil {
+		return err
+	}
+	proxy := &http.Server{Handler: handler, TLSConfig: serverTLS.Clone(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 32768}
+	stopped := make(chan error, 2)
+	go func() { stopped <- proxy.ServeTLS(proxyListener, "", "") }()
+	go func() { stopped <- server.Serve(listener) }()
+	err = <-stopped
+	server.Stop()
+	_ = proxy.Close()
+	return err
+}
