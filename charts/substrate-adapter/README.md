@@ -8,6 +8,7 @@ This chart installs one gRPC adapter, its ClusterIP Service on port 9443 and an 
 - An Atespace, a WorkerPool and a ready golden ROOTFS ActorTemplate. Match the runner's workspace image digest, CPU and memory. Grant the editor role in that Atespace to `user:system:serviceaccount:<namespace>:<serviceAccount>`. Enable ATE API access in the namespace and allow the adapter ServiceAccount at router ingress in proxy mode.
 - Enforce [destination filtering](https://github.com/jseguillon/n8n-ate-sandbox-adapater#workspace-network-access) before connecting a runner. The chart leaves shared ATE configuration to the operator.
 - A Secret containing the same bearer token as the remote runner. Use at least 32 characters without surrounding whitespace. Keep the token out of Helm values.
+- A gRPC server TLS Secret and the public CA for verifying the runner when mTLS is enabled. See [Runner mTLS](#runner-mtls).
 
 ## Install
 
@@ -24,12 +25,23 @@ helm upgrade --install substrate-remote-adapter ./charts/substrate-adapter \
   --namespace sandbox-system --wait --timeout 3m \
   --set-string ate.atespace=ci-workspaces \
   --set-string ate.actorTemplate=ci-golden-rootfs \
+  --set runner.mtls.enabled=true \
+  --set-string runner.mtls.dnsName=substrate-remote-runner-0.substrate-remote-runner.sandbox-system.svc \
   --set daemonProxy.enabled=true \
   --set-string image.repository="$ADAPTER_REPOSITORY" --set-string image.tag="$ADAPTER_TAG" \
   --set-string runner.id=substrate-remote-runner-0
 ```
 
 Skip creation of resources you already provisioned. The [values](values.yaml) support existing identities through `serviceAccount.create=false` and `serviceAccount.name`, private registries through `imagePullSecrets`, and an immutable image through `image.digest`. The default tag is the tested commit in Chart.yaml. Keep `runner.capacity` aligned with the runner. Set `ate.previousActorTemplate` only during a [template migration](https://github.com/jseguillon/n8n-ate-sandbox-adapater#golden-rootfs-snapshots).
+
+## Runner mTLS
+
+Kind enables mTLS plus the shared bearer. The standalone chart defaults to server TLS plus bearer. To enable mTLS use an explicit adapter image built with this feature and configure both ends before starting the runner.
+
+- Set `runner.tls.existingSecret` (default `substrate-adapter-grpc-tls`) to a TLS Secret with `tls.crt` and `tls.key` for `<release>.<namespace>.svc`. **Upgrade to 0.5** requires this Secret even for server-only TLS. Move the runner’s CA file to the new public root before switching the server certificate. A bundle containing both roots can bridge the transition.
+- Set `runner.mtls.enabled=true`, `runner.mtls.caConfigMap` (default `substrate-proxy-trust`, key `ca.crt`) and `runner.mtls.dnsName`. Use a trusted client issuer with restricted issuance. The runner certificate must permit client auth and contain exactly one DNS SAN matching that name. Wildcards are rejected. The adapter loads the client CA at startup.
+- Mount the client certificate and key only on the runner. Configure the variables below. Keep the bearer token. No ATE identity or CA is needed on the runner in proxy mode.
+- Supply these resources yourself or use the [Kind cert-manager example](../../docs/examples/substrate-remote/proxy-certificate.yaml) and [public CA export](../../scripts/kind-proxy-cert.sh). The example uses one namespace issuer independent of ATE. Re-export the public CA after root rotation. Coordinate runner restarts with workspace owners.
 
 ## Daemon proxy options
 
@@ -42,12 +54,12 @@ daemonProxy:
     key: key
   tls:
     enabled: true
-    existingSecret: ""  # Reuse the projected Service DNS certificate
+    existingSecret: ""  # Reuse the gRPC serving certificate
 ```
 
 | Mode | Configuration | Runner trust |
 | --- | --- | --- |
-| HTTPS with ATE | Keep the values above | Projected Service DNS CA |
+| HTTPS with shared server certificate | Keep the values above | gRPC server CA |
 | HTTPS with custom PKI | Set `daemonProxy.tls.existingSecret` to a Secret in the release namespace | CA that issued the proxy certificate |
 | HTTP on 8080 | Set `daemonProxy.tls.enabled=false` and leave `existingSecret` empty | No application TLS on this hop |
 
@@ -69,15 +81,17 @@ Kubernetes projects credentials into the adapter's read-only identity volume.
 | --- | --- | --- |
 | serviceAccountToken | /ate/token | Authenticate to the ATE API. The adapter reads it on each RPC. |
 | clusterTrustBundle | /ate/ca.crt | Verify the ATE API using the live Service DNS roots. |
-| podCertificate | /ate/serving.pem | Serve TLS 1.3 to the runner. The adapter reads the combined certificate and private key on each new TLS handshake. |
+| podCertificate | /ate/router.pem | Authenticate the adapter to ATE Router in proxy mode. |
 
-The runner verifies the gRPC Service DNS name against the projected trust bundle. In proxy mode the adapter uses the additional projected `/ate/router.pem` PodIdentity bundle for outbound mTLS. The runner needs only the trust bundle on this path. No private key or server certificate goes into Helm values. Restart the adapter after changing the shared token or ATE trust roots. Coordinate runner restarts with workspace owners.
+The adapter reloads serving certificates for new handshakes. The HTTPS proxy never requests the gRPC client certificate, even when both listeners share a server certificate. No private key or server certificate goes into Helm values. Restart the adapter after changing the shared token or ATE trust roots. Coordinate runner restarts with workspace owners.
 
 | Runner variable | Value for the example |
 | --- | --- |
-| SSL_CERT_FILE | /ate/ca.crt for the projected certificate or /proxy-ca/ca.crt in the Kind example |
+| SSL_CERT_FILE | /proxy-ca/ca.crt |
 | SANDBOX_RUNNER_REMOTE_ADAPTER_ADDR | substrate-remote-adapter.sandbox-system.svc:9443 |
-| SANDBOX_RUNNER_REMOTE_ADAPTER_CA_FILE | /ate/ca.crt from the projected Service DNS trust bundle |
+| SANDBOX_RUNNER_REMOTE_ADAPTER_CA_FILE | /proxy-ca/ca.crt |
+| SANDBOX_RUNNER_REMOTE_ADAPTER_CERT_FILE | /grpc-client/tls.crt |
+| SANDBOX_RUNNER_REMOTE_ADAPTER_KEY_FILE | /grpc-client/tls.key |
 | SANDBOX_RUNNER_REMOTE_ADAPTER_TOKEN | secretKeyRef to substrate-remote-auth, key token |
 
 ## Verify

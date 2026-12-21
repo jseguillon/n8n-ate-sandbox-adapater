@@ -41,6 +41,8 @@ spec:
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
           env:
+            - {name: SUBSTRATE_ADAPTER_CLIENT_CA_FILE, value: /runner-ca/ca.crt}
+            - {name: SUBSTRATE_ADAPTER_RUNNER_DNS_NAME, value: "substrate-remote-runner-0.substrate-remote-runner.${SERVICE_NS}.svc"}
             - {name: SUBSTRATE_ADAPTER_CAPACITY, value: "16"}
             - {name: SUBSTRATE_ADAPTER_RUNNER_ID, value: "${RUNNER_ID}"}
             - {name: SUBSTRATE_ATESPACE, value: "${ATESPACE}"}
@@ -62,14 +64,17 @@ spec:
             - {name: SUBSTRATE_DAEMON_PROXY_TLS_CERT_FILE, value: /proxy-tls/tls.crt}
             - {name: SUBSTRATE_DAEMON_PROXY_TLS_KEY_FILE, value: /proxy-tls/tls.key}
           volumeMounts:
+            - {name: runner-ca, mountPath: /runner-ca, readOnly: true}
             - {name: proxy-tls, mountPath: /proxy-tls, readOnly: true}
             - {name: identity, mountPath: /ate, readOnly: true}
             - {name: tls, mountPath: /adapter, readOnly: true}
       volumes:
+        - name: runner-ca
+          configMap: {name: substrate-proxy-trust}
         - name: proxy-tls
           secret: {secretName: substrate-proxy-tls}
         - name: tls
-          secret: {secretName: substrate-remote-tls}
+          secret: {secretName: substrate-adapter-grpc-tls}
         - name: identity
           projected:
             sources:

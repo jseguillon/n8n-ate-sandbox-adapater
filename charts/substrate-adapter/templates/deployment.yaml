@@ -6,6 +6,10 @@
 {{- if and $secret (not $proxy.tls.enabled) -}}
 {{- fail "daemonProxy.tls.existingSecret requires daemonProxy.tls.enabled" -}}
 {{- end -}}
+{{- $mtls := .Values.runner.mtls -}}
+{{- if and $mtls.enabled (not .Values.image.digest) (eq (default .Chart.AppVersion .Values.image.tag) .Chart.AppVersion) -}}
+{{- fail "runner.mtls requires an explicit image with runner mTLS support" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -103,20 +107,44 @@ spec:
             - name: SUBSTRATE_TOKEN_FILE
               value: /ate/token
             - name: SUBSTRATE_ADAPTER_TLS_CERT_FILE
-              value: /ate/serving.pem
+              value: /grpc-tls/tls.crt
             - name: SUBSTRATE_ADAPTER_TLS_KEY_FILE
-              value: /ate/serving.pem
+              value: /grpc-tls/tls.key
+            {{- if $mtls.enabled }}
+            - name: SUBSTRATE_ADAPTER_CLIENT_CA_FILE
+              value: /runner-ca/ca.crt
+            - name: SUBSTRATE_ADAPTER_RUNNER_DNS_NAME
+              value: {{ required "runner.mtls.dnsName is required" $mtls.dnsName | quote }}
+            {{- end }}
             - name: SUBSTRATE_ADAPTER_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.auth.existingSecret | quote }}
                   key: {{ .Values.auth.tokenKey | quote }}
           volumeMounts:
+            - {name: grpc-tls, mountPath: /grpc-tls, readOnly: true}
+            {{- if $mtls.enabled }}
+            - {name: runner-ca, mountPath: /runner-ca, readOnly: true}
+            {{- end }}
             - {name: identity, mountPath: /ate, readOnly: true}
             {{- if $secret }}
             - {name: proxy-tls, mountPath: /proxy-tls, readOnly: true}
             {{- end }}
       volumes:
+        - name: grpc-tls
+          secret:
+            secretName: {{ .Values.runner.tls.existingSecret | quote }}
+            defaultMode: 0440
+            items:
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+        {{- if $mtls.enabled }}
+        - name: runner-ca
+          configMap:
+            name: {{ $mtls.caConfigMap | quote }}
+            items:
+              - {key: ca.crt, path: ca.crt}
+        {{- end }}
         {{- if $secret }}
         - name: proxy-tls
           secret:
@@ -130,10 +158,6 @@ spec:
           projected:
             defaultMode: 0440
             sources:
-              - podCertificate:
-                  signerName: {{ .Values.ate.trustBundle.signerName | quote }}
-                  keyType: ECDSAP256
-                  credentialBundlePath: serving.pem
               {{- if .Values.daemonProxy.enabled }}
               - podCertificate:
                   signerName: podidentity.podcert.ate.dev/identity

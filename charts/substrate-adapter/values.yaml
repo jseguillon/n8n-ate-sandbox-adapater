@@ -20,6 +20,13 @@ auth:
 runner:
   id: substrate-remote-runner-0
   capacity: 16
+  tls:
+    existingSecret: substrate-adapter-grpc-tls
+  mtls:
+    enabled: false
+    # Public client CA only. The runner keeps its private key.
+    caConfigMap: substrate-proxy-trust
+    dnsName: ""
 
 ate:
   atespace: ci-workspaces

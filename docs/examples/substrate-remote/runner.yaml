@@ -56,31 +56,27 @@ spec:
             - name: SANDBOX_RUNNER_REMOTE_ADAPTER_TOKEN
               valueFrom:
                 secretKeyRef: {name: substrate-remote-auth, key: token}
-            - {name: SANDBOX_RUNNER_REMOTE_ADAPTER_CA_FILE, value: /adapter-ca/ca.crt}
+            - {name: SANDBOX_RUNNER_REMOTE_ADAPTER_CA_FILE, value: /proxy-ca/ca.crt}
+            - {name: SANDBOX_RUNNER_REMOTE_ADAPTER_CERT_FILE, value: /grpc-client/tls.crt}
+            - {name: SANDBOX_RUNNER_REMOTE_ADAPTER_KEY_FILE, value: /grpc-client/tls.key}
             - {name: SANDBOX_RUNNER_REMOTE_SANDBOX_IMAGE, value: "${SANDBOX_IMAGE}"}
             - {name: SSL_CERT_FILE, value: /proxy-ca/ca.crt}
           volumeMounts:
             - {name: proxy-ca, mountPath: /proxy-ca, readOnly: true}
-            - {name: identity, mountPath: /ate, readOnly: true}
-            - {name: adapter-ca, mountPath: /adapter-ca, readOnly: true}
+            - {name: grpc-client, mountPath: /grpc-client, readOnly: true}
             - {name: runner-tls, mountPath: /runner-tls, readOnly: true}
             - {name: data, mountPath: /var/sandboxes}
       volumes:
         - name: proxy-ca
-          configMap: {name: substrate-proxy-trust, optional: true}
-        - name: adapter-ca
+          configMap: {name: substrate-proxy-trust}
+        - name: grpc-client
           secret:
-            secretName: substrate-remote-tls
+            secretName: substrate-runner-client-tls
+            defaultMode: 0440
             items:
-              - {key: ca.crt, path: ca.crt}
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
         - name: runner-tls
           secret: {secretName: "${RUNNER_TLS_SECRET}"}
         - name: data
           emptyDir: {}
-        - name: identity
-          projected:
-            sources:
-              - clusterTrustBundle:
-                  signerName: servicedns.podcert.ate.dev/identity
-                  labelSelector: {matchLabels: {podcert.ate.dev/canarying: live}}
-                  path: ca.crt

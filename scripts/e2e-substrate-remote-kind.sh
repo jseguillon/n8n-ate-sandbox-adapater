@@ -227,16 +227,6 @@ YAML
 	api_image="$api_image@$(crane digest "$api_image")"
 
 	bash "$SERVICE_DIR/scripts/bootstrap-mtls.sh" --out-dir "$work/tls" --api-san "$api_dns" --control-sans "$runner_dns"
-	if [[ $deploy_mode == manifest ]]; then
-		adapter_dns="substrate-remote-adapter.$SERVICE_NS.svc"
-		openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$adapter_dns" \
-			-keyout "$work/adapter.key" -out "$work/adapter.csr" 2>/dev/null
-		printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$adapter_dns" >"$work/adapter.ext"
-		openssl x509 -req -in "$work/adapter.csr" -CA "$work/tls/ca.crt" -CAkey "$work/tls/ca.key" -CAcreateserial \
-			-days 1 -extfile "$work/adapter.ext" -out "$work/adapter.crt" 2>/dev/null
-		k -n "$SERVICE_NS" create secret generic substrate-remote-tls \
-			--from-file=ca.crt="$work/tls/ca.crt" --from-file=tls.crt="$work/adapter.crt" --from-file=tls.key="$work/adapter.key"
-	fi
 
 	api_key=$(openssl rand -hex 32)
 	runner_key=$(openssl rand -hex 32)
@@ -331,6 +321,19 @@ golden_ready() {
 }
 wait_for 'golden ROOTFS snapshot' 300 golden_ready
 bash scripts/deploy-substrate-remote-kind.sh
+# Catch a silent downgrade to bearer-only TLS or a leaked ATE projection.
+k -n "$SERVICE_NS" get pod substrate-remote-runner-0 -o json |
+	jq -e '
+		all(.spec.volumes[]; .projected == null) and
+		any(.spec.volumes[]; .secret.secretName == "substrate-runner-client-tls") and
+		any(.spec.containers[].env[]; .name == "SANDBOX_RUNNER_REMOTE_ADAPTER_CERT_FILE" and .value == "/grpc-client/tls.crt")
+	' >/dev/null
+k -n "$SERVICE_NS" get deployment substrate-remote-adapter -o json |
+	jq -e --arg runner_dns "$runner_dns" '
+		.spec.template.spec.containers[0].env |
+		any(.[]; .name == "SUBSTRATE_ADAPTER_RUNNER_DNS_NAME" and .value == $runner_dns) and
+		any(.[]; .name == "SUBSTRATE_ADAPTER_CLIENT_CA_FILE" and .value == "/runner-ca/ca.crt")
+	' >/dev/null
 k -n "$SERVICE_NS" apply -f docs/n8n.yaml
 k -n "$SERVICE_NS" rollout status deployment/n8n --timeout=300s
 k -n "$SERVICE_NS" port-forward --address 127.0.0.1 service/sandbox-api "$api_port:8080" >"$work/port-forward.log" 2>&1 &

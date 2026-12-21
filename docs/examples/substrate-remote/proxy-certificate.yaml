@@ -11,7 +11,7 @@ metadata:
   name: substrate-proxy-root
 spec:
   isCA: true
-  commonName: Kind daemon proxy CA
+  commonName: Kind runner and adapter CA
   secretName: substrate-proxy-root
   duration: 8760h
   issuerRef:
@@ -34,5 +34,29 @@ spec:
   dnsNames:
     - substrate-remote-adapter.${SERVICE_NS}.svc
   usages: ["digital signature", "server auth"]
+  issuerRef:
+    name: substrate-proxy-issuer
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: substrate-adapter-grpc
+spec:
+  secretName: substrate-adapter-grpc-tls
+  dnsNames:
+    - substrate-remote-adapter.${SERVICE_NS}.svc
+  usages: ["digital signature", "server auth"]
+  issuerRef:
+    name: substrate-proxy-issuer
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: substrate-runner-client
+spec:
+  secretName: substrate-runner-client-tls
+  dnsNames:
+    - substrate-remote-runner-0.substrate-remote-runner.${SERVICE_NS}.svc
+  usages: ["digital signature", "client auth"]
   issuerRef:
     name: substrate-proxy-issuer

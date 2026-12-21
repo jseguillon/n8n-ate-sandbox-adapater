@@ -9,13 +9,13 @@ Checked items are available on `main`.
 - [x] **Proof of concept.** Run stock n8n with a custom Sandbox Service build that supports mTLS from the remote runner to the ATE router and workspace stop and resume.
 - [ ] **Unmodified upstream Sandbox Service.** Use an upstream release with the remote runner image, daemon mTLS and stop/start support. Validate the same Kind deployment without a custom merge.
 - [ ] **Adapter scalability.** Allow independent workspaces to suspend and resume concurrently while protecting each workspace and enforcing capacity within one adapter process.
-- [ ] **mTLS from the remote runner to the adapter.** Verify the runner’s projected ATE client certificate and SPIFFE identity on the gRPC connection. Keep bearer authentication enabled.
+- [ ] **mTLS from the remote runner to the adapter.** Verify the runner’s client certificate and exact DNS identity on the gRPC connection. Keep bearer authentication enabled.
 - [ ] **Remote runner configuration.** Document the gRPC address, shared token and TLS environment variables for both sides in one place.
 - [ ] **Adapter metrics.** Expose Prometheus metrics for adapter lock waits, local rejections, workspace bindings and the Go process.
 
 ## Install with Helm
 
-See the [Helm chart](charts/substrate-adapter/README.md) for standalone installation. It uses ATE's projected Service DNS certificate, trust bundle and ServiceAccount token. The remote runner still requires a shared bearer token.
+See the [Helm chart](charts/substrate-adapter/README.md) for standalone installation. Kind uses cert-manager for the runner-facing certificates. Only the adapter mounts ATE credentials in proxy mode. The remote runner still requires a shared bearer token.
 
 For a separate full-stack Kind deployment with Helm 3.19.4, run the following command using the prerequisites below.
 
@@ -88,11 +88,12 @@ Both ends of the gRPC link use the same raw token. The runner adds the `Bearer `
 | Connection | Remote runner | Adapter |
 | --- | --- | --- |
 | gRPC address | `SANDBOX_RUNNER_REMOTE_ADAPTER_ADDR=substrate-remote-adapter.sandbox-system.svc:9443` | `SUBSTRATE_ADAPTER_LISTEN_ADDR=:9443` (default) |
-| gRPC trust | `SANDBOX_RUNNER_REMOTE_ADAPTER_CA_FILE=/ate/ca.crt` in Helm, `/adapter-ca/ca.crt` in the manifest | `SUBSTRATE_ADAPTER_TLS_CERT_FILE` and `SUBSTRATE_ADAPTER_TLS_KEY_FILE` serve the Service DNS certificate |
+| gRPC trust | `SANDBOX_RUNNER_REMOTE_ADAPTER_CA_FILE=/proxy-ca/ca.crt` | `SUBSTRATE_ADAPTER_TLS_CERT_FILE` and `SUBSTRATE_ADAPTER_TLS_KEY_FILE` serve the Service DNS certificate |
+| gRPC client | `SANDBOX_RUNNER_REMOTE_ADAPTER_CERT_FILE=/grpc-client/tls.crt` and `SANDBOX_RUNNER_REMOTE_ADAPTER_KEY_FILE=/grpc-client/tls.key` | `SUBSTRATE_ADAPTER_CLIENT_CA_FILE` and `SUBSTRATE_ADAPTER_RUNNER_DNS_NAME` verify the runner |
 | gRPC token | `SANDBOX_RUNNER_REMOTE_ADAPTER_TOKEN` | `SUBSTRATE_ADAPTER_TOKEN` |
 | Proxy route signing | Receives signed headers only | `SUBSTRATE_DAEMON_PROXY_HMAC_KEY` |
 
-Kind creates two independent Secrets. For a fresh standalone install, generate them in the target namespace before installing the chart.
+In addition to the certificates, Kind creates two independent credentials. For a fresh standalone install, generate them in the target namespace before installing the chart.
 
 ```sh
 openssl rand -hex 32 | tr -d '\n' | kubectl -n sandbox-system create secret generic substrate-remote-auth --from-file=token=/dev/stdin
@@ -107,16 +108,16 @@ The [Helm chart](charts/substrate-adapter/README.md) references the first Secret
 
 The Kind scripts enable proxy mode. The [Helm chart](charts/substrate-adapter/README.md) keeps direct mode as its default for existing installations.
 
-1. The runner connects to the adapter on gRPC port 9443 using TLS and the shared token.
+1. The runner connects to the adapter on gRPC port 9443 using mTLS and the shared token.
 2. On creation and resume the adapter returns `SUBSTRATE_DAEMON_PROXY_ORIGIN`, for example `https://substrate-remote-adapter.sandbox-system.svc:8443`. The runner trusts the Service certificate through `SSL_CERT_FILE`. It sends `ate-target-actor` and `X-N8n-Actor-Authorization` on daemon requests including health checks.
 3. The adapter verifies the HMAC bound to the endpoint and Actor. It forwards the routing header and content type to the fixed HTTPS `SUBSTRATE_ROUTER_ORIGIN`. The signature stays inside the runner-to-adapter connection. Keep endpoint headers secret. The signature covers its expiry and is reusable until then.
 4. The adapter reads the projected PodIdentity bundle from `SUBSTRATE_ROUTER_CLIENT_BUNDLE` on each new upstream TLS handshake. Allow `spiffe://cluster.local/ns/sandbox-system/sa/substrate-remote-adapter` at ATE ingress for the example deployment. Limit access to the adapter ports to trusted runners.
 
 ### Transport and signature lifetime
 
-Kind installs cert-manager v1.22.0 by default. A [namespaced issuer](docs/examples/substrate-remote/proxy-certificate.yaml) provides the proxy server Secret. The runner mounts only the public CA at `/proxy-ca/ca.crt`. gRPC uses its own trust bundle. The [chart](charts/substrate-adapter/README.md#daemon-proxy-options) also supports an operator-provided Secret and the ATE Service DNS certificate without cert-manager.
+Kind installs cert-manager v1.22.0 by default. A [namespaced issuer](docs/examples/substrate-remote/proxy-certificate.yaml) issues three distinct certificates for the gRPC server, runner client and HTTPS proxy. The runner mounts its client key pair and the public root at `/proxy-ca/ca.crt`. ATE signs none of these. See the [Helm setup](charts/substrate-adapter/README.md#runner-mtls) for operator-provided credentials and migration.
 
-For a **fresh** HTTP test cluster, run `DAEMON_PROXY_TLS_ENABLED=false ./scripts/deploy-kind.sh --helm`. This skips cert-manager and advertises HTTP on port 8080. Protect this path with a mesh or use an isolated test network. Plain HTTP exposes commands, files and replayable route credentials. The adapter still requires a valid HMAC and uses mTLS to the router.
+For a **fresh** HTTP test cluster, run `DAEMON_PROXY_TLS_ENABLED=false ./scripts/deploy-kind.sh --helm`. This advertises HTTP on port 8080. The gRPC endpoint still uses cert-manager and mTLS. Protect this path with a mesh or use an isolated test network. Plain HTTP exposes commands, files and replayable route credentials. The adapter still requires a valid HMAC and uses mTLS to the router.
 
 **The default signature lifetime is 15 minutes.** Set `DAEMON_PROXY_SIGNATURE_TTL` in the Helm Kind script or `SUBSTRATE_DAEMON_PROXY_SIGNATURE_TTL` on the adapter. Each request is checked when it starts. Existing streams can finish. The pinned runner caches headers until suspension, so new requests on a continuously active workspace can fail with HTTP 403 at the proxy after expiry. Choose a lifetime longer than the expected active session. Resume provides new headers. Old signatures without an expiry are rejected.
 

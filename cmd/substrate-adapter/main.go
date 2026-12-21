@@ -96,6 +96,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if err := configureRunnerIdentity(serverTLS, os.Getenv("SUBSTRATE_ADAPTER_CLIENT_CA_FILE"), os.Getenv("SUBSTRATE_ADAPTER_RUNNER_DNS_NAME")); err != nil {
+		return err
+	}
 	authenticate := func(ctx context.Context, request any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
 		values := metadata.ValueFromIncomingContext(ctx, "authorization")
 		if len(values) != 1 || subtle.ConstantTimeCompare([]byte(values[0]), []byte(expected)) != 1 {

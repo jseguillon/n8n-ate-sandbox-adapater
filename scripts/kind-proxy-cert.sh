@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Provision an isolated CA for the Kind example. Only the public root goes to the runner.
+# Provision an isolated CA for the Kind example. Keep the CA private key in cert-manager.
 set -euo pipefail
 : "${KUBECONFIG:?}" "${KIND_CLUSTER:?}" "${SERVICE_NS:?}"
 k() { kubectl --context "kind-$KIND_CLUSTER" "$@"; }
@@ -19,7 +19,7 @@ for attempt in {1..30}; do
 	if ((attempt == 30)); then exit 1; fi
 	sleep 2
 done
-k -n "$SERVICE_NS" wait --for=condition=Ready certificate/substrate-proxy-server --timeout=180s
+k -n "$SERVICE_NS" wait --for=condition=Ready certificate/substrate-proxy-server certificate/substrate-adapter-grpc certificate/substrate-runner-client --timeout=180s
 k -n "$SERVICE_NS" get secret substrate-proxy-root -o jsonpath='{.data.tls\.crt}' | base64 -d |
 	k -n "$SERVICE_NS" create configmap substrate-proxy-trust --from-file=ca.crt=/dev/stdin --dry-run=client -o yaml |
 	k -n "$SERVICE_NS" apply -f -

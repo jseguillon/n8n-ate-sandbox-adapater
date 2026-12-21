@@ -51,9 +51,9 @@ func TestRouterCertificateReload(t *testing.T) {
 }
 
 func TestProxyTLSModes(t *testing.T) {
-	base := &tls.Config{MinVersion: tls.VersionTLS13}
+	base := &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert}
 	config, err := proxyTLSConfig("https", base, "", "")
-	if err != nil || config == nil || config == base || config.MinVersion != tls.VersionTLS13 {
+	if err != nil || config == nil || config == base || config.ClientAuth != tls.NoClientCert || config.MinVersion != tls.VersionTLS13 {
 		t.Fatal("expected independent TLS config")
 	}
 	if config, err = proxyTLSConfig("http", base, "", ""); config != nil || err != nil {

@@ -106,7 +106,8 @@ func proxyTLSConfig(scheme string, serverTLS *tls.Config, certPath, keyPath stri
 		return nil, nil
 	case "https":
 		if certPath == "" && keyPath == "" {
-			return serverTLS.Clone(), nil
+			// Share the serving key pair without the gRPC client authentication policy.
+			return &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: serverTLS.GetCertificate}, nil
 		}
 		if certPath == "" || keyPath == "" {
 			return nil, fmt.Errorf("set both proxy certificate and key paths")

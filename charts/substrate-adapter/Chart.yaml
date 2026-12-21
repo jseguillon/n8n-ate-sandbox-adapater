@@ -2,7 +2,7 @@ apiVersion: v2
 name: substrate-adapter
 description: Agent Substrate gRPC adapter for the n8n Sandbox Service remote runner
 type: application
-version: 0.4.0
+version: 0.5.0
 appVersion: "4d251d7c3bfb47b0859df590fb7d537c50d56e5b"
 sources:
   - https://github.com/jseguillon/n8n-ate-sandbox-adapater

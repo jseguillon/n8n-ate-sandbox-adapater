@@ -36,9 +36,22 @@
     },
     "runner": {
       "type": "object",
-      "required": ["id", "capacity"],
+      "required": ["id", "capacity", "tls", "mtls"],
       "properties": {
         "id": {"$ref": "#/definitions/text"},
+        "tls": {
+          "type": "object", "additionalProperties": false, "required": ["existingSecret"],
+          "properties": {"existingSecret": {"$ref": "#/definitions/text"}}
+        },
+        "mtls": {
+          "type": "object", "additionalProperties": false,
+          "required": ["enabled", "caConfigMap", "dnsName"],
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "caConfigMap": {"$ref": "#/definitions/text"},
+            "dnsName": {"type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*)?$"}
+          }
+        },
         "capacity": {"type": "integer", "minimum": 1, "maximum": 2147483647}
       }
     },
