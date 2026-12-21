@@ -11,7 +11,13 @@ import (
 )
 
 func TestDaemonProxy(t *testing.T) {
-	const origin = "https://adapter.sandbox-system.svc:8443"
+	for _, origin := range []string{"https://adapter.sandbox-system.svc:8443", "http://adapter.sandbox-system.svc:8080"} {
+		t.Run(origin, func(t *testing.T) { checkDaemonProxy(t, origin) })
+	}
+}
+
+func checkDaemonProxy(t *testing.T, origin string) {
+	t.Helper()
 	token := strings.Repeat("a", 32)
 	calls := make(chan string, 2)
 	// Stand in for the ATE router and inspect what crosses the proxy boundary.
@@ -113,6 +119,14 @@ func TestSignatureLifetime(t *testing.T) {
 			time.Sleep(time.Second)
 			if proxy.valid(target, value) {
 				t.Fatal("accepted at expiry")
+			}
+			request := httptest.NewRequest("GET", "/healthz", nil)
+			request.Header.Set(targetHeader, target)
+			request.Header.Set(routeHeader, value)
+			response := httptest.NewRecorder()
+			proxy.ServeHTTP(response, request)
+			if response.Code != http.StatusForbidden {
+				t.Fatal("expired request reached the router")
 			}
 			next := proxy.signature(target)
 			expiry, _, _ := strings.Cut(next, ".")
