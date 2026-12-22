@@ -4,7 +4,7 @@
 
 This repository ships the Go gRPC adapter for the n8n Sandbox Service remote runtime. Each general workspace maps to an ATE Actor. The adapter handles lifecycle operations. The runner sends workspace HTTP traffic directly to the ATE router over mTLS using the adapter's `ate-target-actor` header. Keep the adapter out of the data path.
 
-- Keep stock n8n and Sandbox Service unchanged unless the user explicitly requests changes there. The sibling service checkout is `../n8n-sandbox-service-substrate`. Its integration branch merges daemon mTLS with upstream PRs 524 and 525. Check `sandbox-service.rev` and `scripts/checkout-service.sh` before updating dependencies.
+- Keep stock n8n and Sandbox Service unchanged unless the user explicitly requests changes there. Use the unmodified upstream service revision. Leave managed workspaces to suspend naturally so they remain available for inspection. Check `sandbox-service.rev` and `scripts/checkout-service.sh` before updating dependencies.
 - The module path and GitHub repository really use the spelling `n8n-ate-sandbox-adapater`. The GHCR image uses the same spelling.
 - Keep the user's local `LIMITATIONS.md` untracked unless explicitly asked to commit it. Check `git status` before editing or staging. Preserve unrelated work and never stage credentials, kubeconfigs or test artifacts.
 - `cmd/substrate-adapter` loads configuration and authenticates RPCs. `internal/substrateadapter` owns the lifecycle, capacity, template checks and egress policy. The generated bindings in `internal/pb` must match the pinned remote runtime protobuf. Do not edit them by hand.

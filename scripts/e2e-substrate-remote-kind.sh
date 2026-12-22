@@ -27,12 +27,12 @@ fi
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
 work=$(mktemp -d)
-export SERVICE_DIR="${SERVICE_DIR:-$root/../n8n-sandbox-service-substrate}"
+export SERVICE_DIR="${SERVICE_DIR:-}"
 rev=$(cat sandbox-service.rev)
-if [[ ! -d $SERVICE_DIR ]]; then
+if [[ -z $SERVICE_DIR ]]; then
 	export SERVICE_DIR="$work/service"
 	bash scripts/checkout-service.sh "$SERVICE_DIR"
-elif [[ $(git -C "$SERVICE_DIR" rev-parse HEAD) != "$rev" ]]; then
+elif [[ $(git -C "$SERVICE_DIR" rev-parse HEAD) != "$rev" || -n $(git -C "$SERVICE_DIR" status --porcelain) ]]; then
 	echo "Service checkout differs from $rev" >&2
 	exit 1
 fi
@@ -440,7 +440,6 @@ echo 'PASS: original Actor reached SUSPENDED'
 third=$(create third public)
 request exec-third -H 'Content-Type: application/json' --data '{"command":"ls","timeout_ms":10000}' "$api_url/sandboxes/$third/executions"
 jq -es 'any(.[]; .type == "exit" and .exit_code == 0)' "$artifacts/exec-third.log" >/dev/null
-api -X DELETE "$api_url/sandboxes/$third" >/dev/null
 check_file read-left-after-resume "$left" "$left_marker"
 actor >"$artifacts/actor-after-resume.json"
 jq -e --arg uid "$left_uid" '.metadata.uid == $uid and .status.state == "ACTOR_STATE_RUNNING"' "$artifacts/actor-after-resume.json" >/dev/null ||
@@ -450,7 +449,5 @@ jq -e --arg uid "$left_uid" '.metadata.uid == $uid and .status.state == "ACTOR_S
 	}
 check_file read-right-after-resume "$right" "$right_marker"
 
-api -X DELETE "$api_url/sandboxes/$left" >/dev/null
-api -X DELETE "$api_url/sandboxes/$right" >/dev/null
-echo 'PASS: isolated workspace routing, streamed exec, suspend/resume with the same Actor and file, and API deletion.'
+echo 'PASS: isolated workspace routing, streamed exec, suspend/resume with the same Actor and file.'
 echo '::endgroup::'

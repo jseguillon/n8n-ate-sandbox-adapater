@@ -6,12 +6,14 @@ This Go adapter implements the remote workspace lifecycle over authenticated gRP
 
 Checked items are available on `main`.
 
-- [x] **Proof of concept.** Run stock n8n with a [custom Sandbox Service build](sandbox-service.rev) that supports mTLS from the remote runner to the ATE router and workspace stop and resume.
+- [x] **Proof of concept.** Run stock n8n with a custom Sandbox Service build that supports mTLS from the remote runner to the ATE router and workspace stop and resume.
 - [ ] **Unmodified upstream Sandbox Service.** Use an upstream release with the remote runner image, daemon mTLS and stop/start support. Validate the same Kind deployment without a custom merge.
 - [ ] **Adapter scalability.** Allow independent workspaces to suspend and resume concurrently while protecting each workspace and enforcing capacity within one adapter process.
-- [ ] **mTLS from the remote runner to the adapter.** Verify the runner’s projected ATE client certificate and SPIFFE identity on the gRPC connection. Keep bearer authentication enabled.
+- [ ] **mTLS from the remote runner to the adapter.** Verify the runner’s client certificate on the gRPC connection using a CA independent of ATE. Keep bearer authentication enabled.
 - [ ] **Remote runner configuration.** Document the gRPC address, shared token and TLS environment variables for both sides in one place.
 - [ ] **Adapter metrics.** Expose Prometheus metrics for adapter lock waits, local rejections, workspace bindings and the Go process.
+
+The direct Kind deployment was tested against [upstream main at 6974b09](https://github.com/n8n-io/n8n-sandbox-service/commit/6974b097555284b7fd51cf1fce7aec749a7bbc02) with stock API and runner builds. The release-image milestone above remains open. The runner presents its projected ATE client credential directly to the router. Both `SANDBOX_RUNNER_REMOTE_DAEMON_CERT_FILE` and `SANDBOX_RUNNER_REMOTE_DAEMON_KEY_FILE` point to `/ate/bundle.pem`. Set `SANDBOX_RUNNER_REMOTE_DAEMON_CA_FILE` to `/ate/ca.crt`.
 
 ## Install with Helm
 
@@ -59,11 +61,11 @@ make test
 ./scripts/deploy-kind.sh
 ```
 
-The script uses the sibling n8n-sandbox-service-substrate checkout at the commit in sandbox-service.rev. Set SERVICE_DIR to select another checkout. Without a checkout it reconstructs the pinned merge from the two public parent commits and checks the Git tree.
+The script fetches the [pinned upstream commit](sandbox-service.rev) directly from n8n and builds the stock API and remote runner Dockerfiles. To reuse a clean checkout at that exact revision, set `SERVICE_DIR`. The [adapter guide](https://github.com/n8n-io/n8n-sandbox-service/blob/6974b097555284b7fd51cf1fce7aec749a7bbc02/docs/remote-runtime-adapter-guide.md) describes the gRPC contract and daemon mTLS.
 
 [Dockerfile.workspace](Dockerfile.workspace) pins the official n8n sandbox image by digest and installs workflow SDK 1.5.2 for n8n 3.5.4. Match the SDK version when updating n8n. On a fresh install the script pushes the derived image to the Kind registry and passes its digest as `SANDBOX_IMAGE` to both the ActorTemplate and the runner. If you call `deploy-substrate-remote-kind.sh` directly, supply that same digest-pinned image reference.
 
-The Kind test checks offline DNS, public HTTPS and private IP denial. It installs the deployed Assistant manifest in an offline Actor, writes different files in two isolated workspaces, streams execution output, waits for an idle suspend and verifies the Actor UID and file after resume. It deletes its workspaces. A repeat run on an existing Kind deployment reuses the platform, API and workspace image and rebuilds the adapter and runner. Restarting the runner can delete its old workspaces.
+The Kind test checks offline DNS, public HTTPS and private IP denial. It installs the deployed Assistant manifest in an offline Actor, writes different files in two isolated workspaces, streams execution output, waits for an idle suspend and verifies the Actor UID and file after resume. Test workspaces are left to suspend naturally. A repeat run on an existing Kind deployment reuses the platform, API and workspace image and rebuilds the adapter and runner. Restarting the runner can delete its old workspaces.
 
 Open http://localhost:5678 after running these commands in a separate shell.
 
