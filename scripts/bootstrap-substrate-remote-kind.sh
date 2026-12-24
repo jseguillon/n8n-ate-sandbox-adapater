@@ -2,7 +2,6 @@
 # Provision the dependencies for the Kind deployment.
 set -euo pipefail
 umask 077
-source scripts/service-release.sh
 
 context="kind-${KIND_CLUSTER:?}"
 : "${KUBECONFIG:?Use the kubeconfig from the Kind deploy script}"
@@ -15,7 +14,7 @@ ate_images=ghcr.io/agent-substrate/substrate
 k() { kubectl --kubeconfig "$KUBECONFIG" --context "$context" "$@"; }
 ate() { "$work/kubectl-ate" --kubeconfig "$KUBECONFIG" --context "$context" "$@"; }
 
-for tool in git go openssl crane python3; do
+for tool in helm make git go openssl crane python3; do
 	command -v "$tool" >/dev/null || {
 		printf 'Missing tool for Kind setup: %s\n' "$tool" >&2
 		exit 1
@@ -119,13 +118,14 @@ if ! ate --preview get actor-template "$ACTOR_TEMPLATE" --atespace "$ATESPACE" >
 	envsubst <"$assets/actor-template.yaml" | ate --preview create actor-template --filename -
 fi
 
+make sandbox-service-chart DESTDIR="$work"
 required_secrets=(substrate-remote-auth substrate-remote-tls "$RUNNER_REGISTRATION_SECRET" "$RUNNER_TLS_SECRET" substrate-remote-api-env substrate-remote-api-tls)
 existing_secrets=$(k -n "$SERVICE_NS" get secret "${required_secrets[@]}" --ignore-not-found -o name)
 if [[ $(printf '%s\n' "$existing_secrets" | grep -c '^secret/' || true) != "${#required_secrets[@]}" ]]; then
 	api_dns="sandbox-api.$SERVICE_NS.svc"
 	runner_dns="substrate-remote-runner-0.substrate-remote-runner.$SERVICE_NS.svc"
 	adapter_dns="substrate-remote-adapter.$SERVICE_NS.svc"
-	bootstrap_service_tls "$work" --api-san "$api_dns" --control-sans "$runner_dns"
+	bash "$work/bootstrap-mtls.sh" --out-dir "$work/tls" --api-san "$api_dns" --control-sans "$runner_dns"
 	openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$adapter_dns" \
 		-keyout "$work/adapter.key" -out "$work/adapter.csr"
 	printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$adapter_dns" >"$work/adapter.ext"
@@ -151,12 +151,6 @@ ENV
 SANDBOX_API_KEYS=$api_key
 SANDBOX_API_RUNNER_API_KEY=$runner_key
 SANDBOX_API_RUNNER_REGISTRATION_TOKEN=$registration
-SANDBOX_API_GRPC_TLS_CERT_FILE=/api-tls/grpc-server.crt
-SANDBOX_API_GRPC_TLS_KEY_FILE=/api-tls/grpc-server.key
-SANDBOX_API_GRPC_TLS_CLIENT_CA_FILE=/api-tls/ca.crt
-SANDBOX_API_RUNNER_CONTROL_GRPC_TLS_CA_FILE=/api-tls/ca.crt
-SANDBOX_API_RUNNER_CONTROL_GRPC_TLS_CERT_FILE=/api-tls/control-grpc-api-client.crt
-SANDBOX_API_RUNNER_CONTROL_GRPC_TLS_KEY_FILE=/api-tls/control-grpc-api-client.key
 ENV
 	install_secret() {
 		k -n "$SERVICE_NS" create secret generic "$@" --dry-run=client -o yaml |
@@ -171,8 +165,8 @@ ENV
 	install_secret substrate-remote-api-env --from-env-file="$work/api.env"
 fi
 
-envsubst <"$assets/sandbox-api.yaml" | k -n "$SERVICE_NS" apply -f -
-k -n "$SERVICE_NS" rollout status deployment/sandbox-api --timeout=180s
+helm upgrade --install sandbox "$work/n8n-sandbox-service" --kube-context "$context" -n "$SERVICE_NS" \
+	-f "$assets/sandbox-service-values.yaml" --wait --timeout 3m
 
 worker_ready() {
 	local workers

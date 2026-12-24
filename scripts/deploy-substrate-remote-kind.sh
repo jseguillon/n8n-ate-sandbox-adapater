@@ -22,7 +22,6 @@ cd "$root"
 : "${ATE_TOKEN_AUDIENCE:=api.ate-system.svc}"
 : "${RUNNER_ID:=substrate-remote-runner-0}"
 : "${ADAPTER_IMAGE:=n8n-substrate-adapter:kind}"
-source scripts/service-release.sh
 : "${KIND_IMAGE_REGISTRY:=}"
 : "${deploy_mode:=manifest}"
 : "${image_path:=n8n-ci}"
@@ -40,7 +39,7 @@ fi
 }
 
 export SERVICE_NS ATESPACE ACTOR_TEMPLATE ATE_WORKLOAD SANDBOX_IMAGE ROUTER_ORIGIN
-export RUNNER_REGISTRATION_SECRET RUNNER_TLS_SECRET ATE_API_ENDPOINT ATE_TOKEN_AUDIENCE RUNNER_ID ADAPTER_IMAGE RUNNER_IMAGE
+export RUNNER_REGISTRATION_SECRET RUNNER_TLS_SECRET ATE_API_ENDPOINT ATE_TOKEN_AUDIENCE RUNNER_ID ADAPTER_IMAGE
 for tool in kubectl docker envsubst make; do
 	command -v "$tool" >/dev/null || {
 		echo "Missing required tool: $tool" >&2

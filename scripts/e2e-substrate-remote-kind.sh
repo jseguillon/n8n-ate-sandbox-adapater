@@ -27,7 +27,6 @@ fi
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
 work=$(mktemp -d)
-source scripts/service-release.sh
 if ! command -v jq >/dev/null; then
 	gojq_path=$(command -v gojq || printf '%s/bin/gojq' "$(go env GOPATH)")
 	if [[ ! -x $gojq_path ]]; then
@@ -144,13 +143,17 @@ wait_for() {
 	done
 }
 
+assets=docs/examples/substrate-remote
 kind_clusters=$(kind get clusters)
 if grep -Fxq "$KIND_CLUSTER" <<<"$kind_clusters"; then
 	$local_run || exit 1
 	kind get kubeconfig --name "$KIND_CLUSTER" >"$KUBECONFIG"
-	if [[ $(k -n "$SERVICE_NS" get deployment sandbox-api -o jsonpath='{.spec.template.spec.containers[0].image}') != "$SANDBOX_API_IMAGE" ||
-	$(k -n "$SERVICE_NS" get sts substrate-remote-runner -o jsonpath='{.spec.template.spec.containers[0].image}') != "$RUNNER_IMAGE" ]]; then
-		echo "Sandbox Service images differ from release $service_version. Use a fresh Kind cluster." >&2
+	api_image=$(k -n "$SERVICE_NS" get deployment sandbox-api -o jsonpath='{.spec.template.spec.containers[0].image}')
+	runner_image=$(k -n "$SERVICE_NS" get sts substrate-remote-runner -o jsonpath='{.spec.template.spec.containers[0].image}')
+	expected_api=$(awk '$1 == "repository:" {repo=$2} $1 == "tag:" {gsub(/"/, "", $2); print repo ":" $2}' "$assets/sandbox-service-values.yaml")
+	expected_runner=$(awk '$1 == "image:" {print $2}' "$assets/runner.yaml")
+	if [[ $api_image != "$expected_api" || $runner_image != "$expected_runner" ]]; then
+		echo "Sandbox Service images differ from the release pins. Use a fresh Kind cluster." >&2
 		exit 1
 	fi
 	k -n "$SERVICE_NS" get secret api-ci-env >/dev/null
@@ -216,7 +219,8 @@ YAML
 	docker push "$image"
 	export SANDBOX_IMAGE
 	SANDBOX_IMAGE="$image@$(crane digest "$image")"
-	bootstrap_service_tls "$work" --api-san "$api_dns" --control-sans "$runner_dns"
+	make sandbox-service-chart DESTDIR="$work"
+	bash "$work/bootstrap-mtls.sh" --out-dir "$work/tls" --api-san "$api_dns" --control-sans "$runner_dns"
 	if [[ $deploy_mode == manifest ]]; then
 		adapter_dns="substrate-remote-adapter.$SERVICE_NS.svc"
 		openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$adapter_dns" \
@@ -234,7 +238,7 @@ YAML
 	adapter_key=$(openssl rand -hex 32)
 	printf '%s' "$adapter_key" | k -n "$SERVICE_NS" create secret generic substrate-remote-auth --from-file=token=/dev/stdin
 	k -n "$SERVICE_NS" create secret generic "$RUNNER_TLS_SECRET" --from-file="$work/tls/runner"
-	k -n "$SERVICE_NS" create secret generic api-ci-tls --from-file="$work/tls/api"
+	k -n "$SERVICE_NS" create secret generic substrate-remote-api-tls --from-file="$work/tls/api"
 	cat >"$work/runner.env" <<ENV
 SANDBOX_RUNNER_API_KEYS=$runner_key
 SANDBOX_RUNNER_API_GRPC_ADDR=$api_dns:9090
@@ -250,54 +254,14 @@ ENV
 SANDBOX_API_KEYS=$api_key
 SANDBOX_API_RUNNER_API_KEY=$runner_key
 SANDBOX_API_RUNNER_REGISTRATION_TOKEN=$registration
-SANDBOX_API_IDLE_STOP_AFTER=18s
-SANDBOX_API_IDLE_SWEEP_INTERVAL=2s
-SANDBOX_API_ACTIVITY_WRITE_INTERVAL=1s
-SANDBOX_API_GRPC_TLS_CERT_FILE=/api-tls/grpc-server.crt
-SANDBOX_API_GRPC_TLS_KEY_FILE=/api-tls/grpc-server.key
-SANDBOX_API_GRPC_TLS_CLIENT_CA_FILE=/api-tls/ca.crt
-SANDBOX_API_RUNNER_CONTROL_GRPC_TLS_CA_FILE=/api-tls/ca.crt
-SANDBOX_API_RUNNER_CONTROL_GRPC_TLS_CERT_FILE=/api-tls/control-grpc-api-client.crt
-SANDBOX_API_RUNNER_CONTROL_GRPC_TLS_KEY_FILE=/api-tls/control-grpc-api-client.key
 ENV
 	k -n "$SERVICE_NS" create secret generic "$RUNNER_REGISTRATION_SECRET" --from-env-file="$work/runner.env"
 	k -n "$SERVICE_NS" create secret generic api-ci-env --from-env-file="$work/api.env"
-	k -n "$SERVICE_NS" create -f - <<YAML
-apiVersion: v1
-kind: Service
-metadata: {name: sandbox-api}
-spec:
-  selector: {app: sandbox-api}
-  ports:
-    - {name: http, port: 8080}
-    - {name: registration, port: 9090}
----
-apiVersion: apps/v1
-kind: Deployment
-metadata: {name: sandbox-api}
-spec:
-  replicas: 1
-  selector:
-    matchLabels: {app: sandbox-api}
-  template:
-    metadata:
-      labels: {app: sandbox-api}
-    spec:
-      containers:
-        - name: api
-          image: "$SANDBOX_API_IMAGE"
-          imagePullPolicy: IfNotPresent
-          envFrom:
-            - secretRef: {name: api-ci-env}
-          volumeMounts:
-            - {name: tls, mountPath: /api-tls, readOnly: true}
-          readinessProbe:
-            httpGet: {path: /healthz, port: 8080}
-      volumes:
-        - name: tls
-          secret: {secretName: api-ci-tls}
-YAML
-	k -n "$SERVICE_NS" rollout status deployment/sandbox-api --timeout=90s
+	helm upgrade --install sandbox "$work/n8n-sandbox-service" --kube-context "$context" -n "$SERVICE_NS" \
+		-f "$assets/sandbox-service-values.yaml" --set auth.existingSecret=api-ci-env \
+		--set-string api.config.idleStopAfter=18s,api.config.idleSweepInterval=2s \
+		--set-string 'api.extraEnv[0].name=SANDBOX_API_ACTIVITY_WRITE_INTERVAL,api.extraEnv[0].value=1s' \
+		--wait --timeout 3m
 	echo '::endgroup::'
 
 	worker_ready() {

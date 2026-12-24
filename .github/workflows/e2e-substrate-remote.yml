@@ -61,8 +61,6 @@ jobs:
         run: |
           {
             echo '### Agent Substrate remote runtime on disposable Kind'
-            source scripts/service-release.sh
-            printf 'Sandbox Service release: %s\n\n' "$service_version"
             printf 'Kind result: %s\n\n' "${KIND_OUTCOME:-not run}"
             summary="$RUNNER_TEMP/substrate-kind-diagnostics/steps.txt"
             if [[ -s $summary ]]; then

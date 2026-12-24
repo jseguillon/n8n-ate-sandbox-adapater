@@ -1,0 +1,30 @@
+fullnameOverride: sandbox
+# The chart's in-cluster runner uses Docker-in-Docker. ATE uses runner.yaml.
+dataPlane:
+  mode: external
+
+auth:
+  existingSecret: substrate-remote-api-env
+  secretKeys:
+    apiKeys: SANDBOX_API_KEYS
+    runnerRegistrationToken: SANDBOX_API_RUNNER_REGISTRATION_TOKEN
+    runnerApiKey: SANDBOX_API_RUNNER_API_KEY
+
+tls:
+  mode: existingSecret
+  certificates:
+    apiRegistrationServer:
+      secretName: substrate-remote-api-tls
+      certFileKey: grpc-server.crt
+      keyFileKey: grpc-server.key
+    apiControlClient:
+      secretName: substrate-remote-api-tls
+      certFileKey: control-grpc-api-client.crt
+      keyFileKey: control-grpc-api-client.key
+
+api:
+  image:
+    repository: docker.io/n8nio/n8n-sandbox-service-api
+    tag: "1.20.0@sha256:7a94255f7438e3ad012284336d19ee37e376c049b099136976d4e00134dd7cf7"
+  persistence:
+    enabled: false
