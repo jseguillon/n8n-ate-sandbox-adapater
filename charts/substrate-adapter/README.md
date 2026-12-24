@@ -5,7 +5,7 @@ This chart installs one gRPC adapter, its ClusterIP Service on port 9443 and an 
 ## Prerequisites
 
 - Kubernetes with PodCertificateRequest, ClusterTrustBundle and ClusterTrustBundleProjection enabled, plus the Agent Substrate certificate controller. The Kind example uses ATE v1.0.1.
-- An Atespace, a WorkerPool and a ready golden ROOTFS ActorTemplate. Match the runner's workspace image digest, CPU and memory. Grant the editor role in that Atespace to `user:system:serviceaccount:<namespace>:<serviceAccount>`. Enable ATE API access in the namespace and allow the runner at router ingress.
+- An Atespace, a WorkerPool and a ready golden ROOTFS or MEMORY ActorTemplate. Match the runner's workspace image digest, CPU and memory. Grant the editor role in that Atespace to `user:system:serviceaccount:<namespace>:<serviceAccount>`. Enable ATE API access in the namespace and allow the runner at router ingress.
 - Enforce [destination filtering](https://github.com/jseguillon/n8n-ate-sandbox-adapater#workspace-network-access) before connecting a runner. The chart leaves shared ATE configuration to the operator.
 - A Secret containing the same bearer token as the remote runner. Use at least 32 characters without surrounding whitespace. Keep the token out of Helm values.
 
@@ -24,7 +24,7 @@ helm upgrade --install substrate-remote-adapter ./charts/substrate-adapter \
   --set-string runner.id=substrate-remote-runner-0
 ```
 
-Skip creation of resources you already provisioned. The [values](values.yaml) support existing identities through `serviceAccount.create=false` and `serviceAccount.name`, private registries through `imagePullSecrets`, and an immutable image through `image.digest`. The default tag is the tested commit in Chart.yaml. Keep `runner.capacity` aligned with the runner. Set `ate.previousActorTemplate` only during a [template migration](https://github.com/jseguillon/n8n-ate-sandbox-adapater#golden-rootfs-snapshots).
+Skip creation of resources you already provisioned. The [values](values.yaml) support existing identities through `serviceAccount.create=false` and `serviceAccount.name`, private registries through `imagePullSecrets`, and an immutable image through `image.digest`. The default tag is the tested commit in Chart.yaml. Keep `runner.capacity` aligned with the runner. Set `ate.previousActorTemplate` only during a [template migration](https://github.com/jseguillon/n8n-ate-sandbox-adapater#golden-snapshots-and-workspace-persistence).
 
 ## Identity and rotation
 

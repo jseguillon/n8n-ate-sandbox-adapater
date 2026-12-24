@@ -113,16 +113,17 @@ func (s *Server) getTemplate(ctx context.Context) (*ate.ActorTemplate, error) {
 }
 func checkTemplate(template *ate.ActorTemplate) error {
 	containers := template.GetContainers()
-	if len(containers) != 1 || template.GetSnapshotConfig().GetPreferredFidelity() != ate.SnapshotFidelity_SNAPSHOT_FIDELITY_ROOTFS ||
+	fidelity := template.GetSnapshotConfig().GetPreferredFidelity()
+	if len(containers) != 1 || (fidelity != rootfs && fidelity != memory) ||
 		template.GetSnapshotConfig().GetGoldenSnapshotConfig().GetMode() == ate.GoldenSnapshotMode_GOLDEN_SNAPSHOT_MODE_DISABLED {
-		return status.Error(codes.FailedPrecondition, "expected one container and ROOTFS fidelity with golden snapshots enabled")
+		return status.Error(codes.FailedPrecondition, "expected one container and ROOTFS or MEMORY fidelity with golden snapshots enabled")
 	}
 	golden := template.GetStatus().GetGoldenSnapshotStatus()
 	if golden.GetErrorMessage() != "" {
-		return status.Error(codes.FailedPrecondition, "golden ROOTFS snapshot build failed")
+		return status.Error(codes.FailedPrecondition, "golden snapshot build failed")
 	}
 	if golden.GetGoldenTag().GetName() == "" {
-		return status.Error(codes.Unavailable, "waiting for golden ROOTFS snapshot")
+		return status.Error(codes.Unavailable, "waiting for golden snapshot")
 	}
 	container := containers[0]
 	probe := container.GetWakeupProbe().GetHttpGet()
@@ -167,10 +168,15 @@ func (s *Server) validateRequest(request *pb.CreateSandboxRequest, template *ate
 
 // GetInfo checks the template before returning protocol capabilities.
 func (s *Server) GetInfo(ctx context.Context, _ *pb.GetInfoRequest) (*pb.GetInfoResponse, error) {
-	if _, err := s.getTemplate(ctx); err != nil {
+	template, err := s.getTemplate(ctx)
+	if err != nil {
 		return nil, err
 	}
-	return &pb.GetInfoResponse{ProtocolVersion: 1, StopKeeps: pb.StopKeeps_STOP_KEEPS_FILES, CapacityTotal: s.capacity}, nil
+	keeps := pb.StopKeeps_STOP_KEEPS_FILES
+	if template.GetSnapshotConfig().GetPreferredFidelity() == memory {
+		keeps = pb.StopKeeps_STOP_KEEPS_MEMORY
+	}
+	return &pb.GetInfoResponse{ProtocolVersion: 1, StopKeeps: keeps, CapacityTotal: s.capacity}, nil
 }
 
 func capacityError() error {
@@ -300,15 +306,25 @@ func (s *Server) StopSandbox(ctx context.Context, request *pb.StopSandboxRequest
 		return nil, status.Error(codes.NotFound, "Actor is gone")
 	}
 	if state != pb.SandboxState_SANDBOX_STATE_STOPPED {
-		_, err = s.control.SuspendActor(ctx, &ate.SuspendActorRequest{Actor: ref, Options: &ate.SuspendOptions{Mode: ate.DurabilityMode_DURABILITY_MODE_SYNCHRONOUS}})
-		if err != nil {
-			return nil, err
+		response, suspendErr := s.control.SuspendActor(ctx, &ate.SuspendActorRequest{Actor: ref, Options: &ate.SuspendOptions{Mode: ate.DurabilityMode_DURABILITY_MODE_SYNCHRONOUS}})
+		if suspendErr != nil {
+			return nil, suspendErr
 		}
+		actor = response.GetActor()
+		if actor.GetStatus().GetState() != ate.ActorState_ACTOR_STATE_SUSPENDED {
+			return nil, status.Error(codes.Unavailable, "suspend did not return a suspended Actor")
+		}
+	}
+	// Stop has no kept field. Confirm a durable Actor checkpoint, then use
+	// the Actor record again on Start so adapter restarts need no local cache.
+	snapshot := resumeSnapshot(actor)
+	if snapshot.GetOwner() != ate.SnapshotOwner_SNAPSHOT_OWNER_ACTOR || snapshot.GetDurableSnapshot().GetState() != ate.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED {
+		return nil, status.Error(codes.Unavailable, "waiting for durable Actor snapshot")
 	}
 	return &pb.StopSandboxResponse{}, nil
 }
 
-// StartSandbox resumes a stopped Actor without claiming process restoration.
+// StartSandbox reports what survived this activation, including retries.
 func (s *Server) StartSandbox(ctx context.Context, request *pb.StartSandboxRequest) (*pb.StartSandboxResponse, error) {
 	s.mutations.Lock()
 	defer s.mutations.Unlock()
@@ -330,12 +346,24 @@ func (s *Server) StartSandbox(ctx context.Context, request *pb.StartSandboxReque
 	if err = s.checkPolicy(ctx, ref); err != nil {
 		return nil, err
 	}
-	kept := pb.StopKeeps_STOP_KEEPS_FILES
 	if state == pb.SandboxState_SANDBOX_STATE_STOPPED {
-		_, err = s.control.ResumeActor(ctx, &ate.ResumeActorRequest{Actor: ref})
-		if err != nil {
-			return nil, err
+		// A workspace stop must produce an Actor-owned checkpoint. A golden
+		// tag alone cannot prove that the workspace survived a cold start.
+		if resumeSnapshot(actor).GetOwner() != ate.SnapshotOwner_SNAPSHOT_OWNER_ACTOR {
+			return nil, status.Error(codes.Unavailable, "no workspace checkpoint to resume")
 		}
+		response, resumeErr := s.control.ResumeActor(ctx, &ate.ResumeActorRequest{Actor: ref})
+		if resumeErr != nil {
+			return nil, resumeErr
+		}
+		actor = response.GetActor()
+		if actor.GetStatus().GetState() != ate.ActorState_ACTOR_STATE_RUNNING {
+			return nil, status.Error(codes.Unavailable, "resume did not return a running Actor")
+		}
+	}
+	kept, err := s.kept(ctx, actor)
+	if err != nil {
+		return nil, err
 	}
 	return &pb.StartSandboxResponse{DaemonEndpoint: s.endpoint(ref), Kept: kept}, nil
 }

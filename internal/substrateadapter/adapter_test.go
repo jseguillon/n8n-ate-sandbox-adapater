@@ -50,14 +50,15 @@ func (m *memoryControl) ResumeActor(context.Context, *ate.ResumeActorRequest, ..
 		return nil, status.Error(codes.FailedPrecondition, "missing policy")
 	}
 	m.actor.Status.State = ate.ActorState_ACTOR_STATE_RUNNING
-	return &ate.ResumeActorResponse{}, nil
+	return &ate.ResumeActorResponse{Actor: m.actor, Resumed: true}, nil
 }
 func (m *memoryControl) SuspendActor(_ context.Context, request *ate.SuspendActorRequest, _ ...grpc.CallOption) (*ate.SuspendActorResponse, error) {
 	if request.GetOptions().GetMode() != ate.DurabilityMode_DURABILITY_MODE_SYNCHRONOUS {
 		return nil, status.Error(codes.InvalidArgument, "expected synchronous snapshot durability")
 	}
 	m.actor.Status.State = ate.ActorState_ACTOR_STATE_SUSPENDED
-	return &ate.SuspendActorResponse{}, nil
+	m.actor.Status.Snapshots = []*ate.Snapshot{checkpoint(rootfs)}
+	return &ate.SuspendActorResponse{Actor: m.actor}, nil
 }
 func (m *memoryControl) ListActors(context.Context, *ate.ListActorsRequest, ...grpc.CallOption) (*ate.ListActorsResponse, error) {
 	result := &ate.ListActorsResponse{}
@@ -105,6 +106,16 @@ func TestWorkspaceLifecycle(t *testing.T) {
 	golden.ErrorMessage = ""
 	golden.GoldenTag = &ate.ObjectRef{Atespace: "n8n", Name: "ready"}
 	checkInfo(codes.OK)
+	for fidelity, want := range map[ate.SnapshotFidelity]pb.StopKeeps{rootfs: pb.StopKeeps_STOP_KEEPS_FILES, memory: pb.StopKeeps_STOP_KEEPS_MEMORY} {
+		fake.template.SnapshotConfig.PreferredFidelity = fidelity
+		info, err := adapter.GetInfo(ctx, &pb.GetInfoRequest{})
+		if err != nil || info.GetStopKeeps() != want {
+			t.Fatalf("GetInfo %v: %v %v", fidelity, info, err)
+		}
+	}
+	fake.template.SnapshotConfig.PreferredFidelity = volumes
+	checkInfo(codes.FailedPrecondition)
+	fake.template.SnapshotConfig.PreferredFidelity = rootfs
 	id := "f11d5c09-c059-4471-97b2-d8dc22c29861"
 	request := &pb.CreateSandboxRequest{SandboxId: id, Kind: pb.SandboxKind_SANDBOX_KIND_WORKSPACE, Egress: pb.Egress_EGRESS_PUBLIC,
 		Labels: map[string]string{"runner_id": "runner"}, Image: &pb.Image{Reference: registry, Digest: digest}, Resources: &pb.Resources{CpuPercent: 100, MemoryBytes: 536870912}}

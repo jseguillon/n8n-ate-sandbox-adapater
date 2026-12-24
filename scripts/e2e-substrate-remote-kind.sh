@@ -283,7 +283,7 @@ golden_ready() {
 	fi
 	jq -e '.status.goldenSnapshotStatus.goldenTag.name | length > 0' <<<"$snapshot" >/dev/null
 }
-wait_for 'golden ROOTFS snapshot' 300 golden_ready
+wait_for 'golden snapshot' 300 golden_ready
 bash scripts/deploy-substrate-remote-kind.sh
 k -n "$SERVICE_NS" apply -f docs/n8n.yaml
 k -n "$SERVICE_NS" rollout status deployment/n8n --timeout=300s
@@ -375,6 +375,36 @@ jq -es --arg marker "$left_marker" '([.[] | select(.type == "stdout") | .data] |
 		exit 1
 	}
 echo 'PASS: streamed exec for the left workspace'
+# The detached process remembers a random nonce. A restored file alone cannot
+# satisfy the second challenge, which is issued only after the Actor wakes.
+process_probe() {
+	local step=$1 command=$2
+	request "$step" -H 'Content-Type: application/json' --data "$(jq -cn --arg command "$command" '{command:$command,timeout_ms:10000}')" "$api_url/sandboxes/$left/executions" || return 1
+	jq -es 'any(.[]; .type == "exit" and .exit_code == 0)' "$artifacts/$step.log" >/dev/null || return 1
+	jq -ers '[.[] | select(.type == "stdout") | .data] | join("") | rtrimstr("\n")' "$artifacts/$step.log"
+}
+before=$(process_probe process-before "$(
+	cat <<'CMD'
+cd /home/user/workspace || exit 1
+node -e '
+const fs = require("node:fs"), nonce = require("node:crypto").randomUUID();
+setTimeout(() => process.exit(0), 180000);
+setInterval(() => {
+  if (fs.existsSync(".probe-wake")) {
+    fs.writeFileSync(".probe-after", nonce);
+    process.exit(0);
+  }
+}, 100);
+fs.writeFileSync(".probe-ready", nonce);
+' </dev/null >/dev/null 2>&1 &
+for i in $(seq 1 50); do
+  if test -s .probe-ready; then cat .probe-ready; rm .probe-ready; exit 0; fi
+  sleep 0.1
+done
+exit 1
+CMD
+)")
+[[ $before =~ ^[0-9a-f-]{36}$ ]]
 # The runner header uses the deterministic per-runner Actor name. Observe the
 # Actor in ATE as well as the Sandbox Service status to prove a real suspend.
 prefix=$(printf '%s' "$ATESPACE/$ACTOR_TEMPLATE/$RUNNER_ID" | sha256sum | cut -c1-16)
@@ -404,6 +434,24 @@ jq -e --arg uid "$left_uid" '.metadata.uid == $uid and .status.state == "ACTOR_S
 		exit 1
 	}
 check_file read-right-after-resume "$right" "$right_marker"
+after=$(process_probe process-after "$(
+	cat <<'CMD'
+cd /home/user/workspace || exit 1
+touch .probe-wake
+for i in $(seq 1 30); do
+  if test -s .probe-after; then cat .probe-after; exit 0; fi
+  sleep 0.1
+done
+echo cold
+CMD
+)")
+fidelity=$(ate --preview get actor-template "$ACTOR_TEMPLATE" --atespace "$ATESPACE" -o json | jq -er '.snapshotConfig.preferredFidelity')
+jq -e --arg fidelity "$fidelity" '[.status.snapshots[] | select(.owner == "SNAPSHOT_OWNER_ACTOR")] | max_by(.generation) | .fidelity == $fidelity' "$artifacts/actor-suspended.json" >/dev/null
+case "$fidelity" in
+SNAPSHOT_FIDELITY_MEMORY) assert_equal "process memory survived" "$before" "$after" ;;
+SNAPSHOT_FIDELITY_ROOTFS) assert_equal "cold boot with files" cold "$after" ;;
+*) exit 1 ;;
+esac
 
 echo 'PASS: isolated workspace routing, streamed exec, suspend/resume with the same Actor and file.'
 echo '::endgroup::'

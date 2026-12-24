@@ -105,9 +105,24 @@ kubectl -n sandbox-workers patch workerpool ci-n8n-workspaces --type=merge -p '{
 kubectl -n sandbox-workers get workerpool
 ```
 
-## Golden ROOTFS snapshots
+## Golden snapshots and workspace persistence
 
-The adapter requires a ROOTFS ActorTemplate with a ready golden snapshot tag. The Kind installer waits up to five minutes for the template controller. A missing tag makes the adapter temporarily unavailable. A failed build or disabled golden snapshots prevent readiness. Individual workspace suspensions still use synchronous durability.
+Choose `snapshotConfig.preferredFidelity` in the [ActorTemplate](docs/examples/substrate-remote/actor-template.yaml) before creating it. The adapter reads the template on every `GetInfo`. No separate Helm or runner setting is needed. Use a fresh cluster for each Kind test. The Kind example defaults to ROOTFS and the test checks a background process as well as file persistence.
+
+| ActorTemplate preference | Runner `stop_keeps` | Expected after a successful full restore |
+| --- | --- | --- |
+| `SNAPSHOT_FIDELITY_ROOTFS` | `FILES` | Files survive a cold boot |
+| `SNAPSHOT_FIDELITY_MEMORY` | `MEMORY` | Files and processes survive |
+
+The adapter requires a ready golden snapshot tag. The Kind installer waits up to five minutes for the template controller. A missing tag makes the adapter temporarily unavailable. A failed build or disabled golden snapshots prevent readiness. Individual workspace suspensions still use synchronous durability.
+
+### What survived a resume
+
+The template sets a target. ATE can save fewer layers or restore fewer than it saved. The adapter confirms durable storage at stop. At start it selects the latest local or completed checkpoint and uses the returned Actor's worker assignment to infer `kept`. An active workspace still on its original golden tag has never stopped and reports `MEMORY`. A repeated start after a restore uses the Actor-owned snapshot again.
+
+- A ROOTFS checkpoint or a MEMORY checkpoint assigned to an incompatible runtime yields `FILES`. If the runner expected memory, the triggering request can receive HTTP 409 `sandbox_restarted`. Reinitialize any required processes before retrying.
+- ATE can restore only volumes when the template UID changes. The workspace lives on the root filesystem. A volumes-only restore yields `NOTHING` and the runner can discard the sandbox. The adapter rejects VOLUMES as a template preference.
+- ATE v1.0.1 does not expose the effective restore fidelity. A compatible runtime is evidence for a memory restore, not proof. An unreported downgrade can escape detection. See [ATE issue 4523](https://github.com/agent-substrate/substrate/issues/4523). Keep the runner and its existing workspaces on the same persistence policy during migration.
 
 When switching an existing deployment to a new template with the same image and limits, set `SUBSTRATE_PREVIOUS_ACTOR_TEMPLATE` to the original name before starting the adapter. Keep it set to retain the original Actor name prefix. Existing Actors keep their template. New Actors use the golden template. Update the adapter alone to avoid runner cleanup.
 
@@ -128,7 +143,7 @@ On other installations, enforce equivalent exclusions for resolved addresses and
 
 ## Compatibility
 
-The router uses port 80 and the ActorTemplate adds `NET_BIND_SERVICE`. Suspending a running Actor waits for its ROOTFS snapshot to reach durable storage. Resume preserves files only. Code sandboxes and shared volumes are unsupported. The Kind example gives n8n an administrative API credential over internal HTTP. Review credential scope, network access and storage before sharing a deployment.
+The router uses port 80 and the ActorTemplate adds `NET_BIND_SERVICE`. Suspension waits for durable storage. See [persistence and fallback](#golden-snapshots-and-workspace-persistence). Code sandboxes and shared volumes are unsupported. The Kind example gives n8n an administrative API credential over internal HTTP. Review credential scope, network access and storage before sharing a deployment.
 
 ## GitHub Actions
 
