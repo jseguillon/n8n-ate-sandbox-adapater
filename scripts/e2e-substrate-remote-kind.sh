@@ -27,15 +27,7 @@ fi
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
 work=$(mktemp -d)
-export SERVICE_DIR="${SERVICE_DIR:-}"
-rev=$(cat sandbox-service.rev)
-if [[ -z $SERVICE_DIR ]]; then
-	export SERVICE_DIR="$work/service"
-	bash scripts/checkout-service.sh "$SERVICE_DIR"
-elif [[ $(git -C "$SERVICE_DIR" rev-parse HEAD) != "$rev" || -n $(git -C "$SERVICE_DIR" status --porcelain) ]]; then
-	echo "Service checkout differs from $rev" >&2
-	exit 1
-fi
+source scripts/service-release.sh
 if ! command -v jq >/dev/null; then
 	gojq_path=$(command -v gojq || printf '%s/bin/gojq' "$(go env GOPATH)")
 	if [[ ! -x $gojq_path ]]; then
@@ -156,6 +148,11 @@ kind_clusters=$(kind get clusters)
 if grep -Fxq "$KIND_CLUSTER" <<<"$kind_clusters"; then
 	$local_run || exit 1
 	kind get kubeconfig --name "$KIND_CLUSTER" >"$KUBECONFIG"
+	if [[ $(k -n "$SERVICE_NS" get deployment sandbox-api -o jsonpath='{.spec.template.spec.containers[0].image}') != "$SANDBOX_API_IMAGE" ||
+	$(k -n "$SERVICE_NS" get sts substrate-remote-runner -o jsonpath='{.spec.template.spec.containers[0].image}') != "$RUNNER_IMAGE" ]]; then
+		echo "Sandbox Service images differ from release $service_version. Use a fresh Kind cluster." >&2
+		exit 1
+	fi
 	k -n "$SERVICE_NS" get secret api-ci-env >/dev/null
 	api_key=$(k -n "$SERVICE_NS" get secret api-ci-env -o jsonpath='{.data.SANDBOX_API_KEYS}' | base64 -d)
 	ACTOR_TEMPLATE=$(k -n "$SERVICE_NS" get deployment substrate-remote-adapter -o json | jq -er '.spec.template.spec.containers[0].env[] | select(.name=="SUBSTRATE_ACTOR_TEMPLATE") | .value')
@@ -219,12 +216,7 @@ YAML
 	docker push "$image"
 	export SANDBOX_IMAGE
 	SANDBOX_IMAGE="$image@$(crane digest "$image")"
-	api_image="$KIND_IMAGE_REGISTRY/$image_path/sandbox-api:smoke"
-	docker build -f "$SERVICE_DIR/Dockerfile.api" -t "$api_image" "$SERVICE_DIR"
-	docker push "$api_image"
-	api_image="$api_image@$(crane digest "$api_image")"
-
-	bash "$SERVICE_DIR/scripts/bootstrap-mtls.sh" --out-dir "$work/tls" --api-san "$api_dns" --control-sans "$runner_dns"
+	bootstrap_service_tls "$work" --api-san "$api_dns" --control-sans "$runner_dns"
 	if [[ $deploy_mode == manifest ]]; then
 		adapter_dns="substrate-remote-adapter.$SERVICE_NS.svc"
 		openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$adapter_dns" \
@@ -293,7 +285,7 @@ spec:
     spec:
       containers:
         - name: api
-          image: "$api_image"
+          image: "$SANDBOX_API_IMAGE"
           imagePullPolicy: IfNotPresent
           envFrom:
             - secretRef: {name: api-ci-env}

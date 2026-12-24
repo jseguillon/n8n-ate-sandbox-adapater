@@ -2,6 +2,7 @@
 # Provision the dependencies for the Kind deployment.
 set -euo pipefail
 umask 077
+source scripts/service-release.sh
 
 context="kind-${KIND_CLUSTER:?}"
 : "${KUBECONFIG:?Use the kubeconfig from the Kind deploy script}"
@@ -124,7 +125,7 @@ if [[ $(printf '%s\n' "$existing_secrets" | grep -c '^secret/' || true) != "${#r
 	api_dns="sandbox-api.$SERVICE_NS.svc"
 	runner_dns="substrate-remote-runner-0.substrate-remote-runner.$SERVICE_NS.svc"
 	adapter_dns="substrate-remote-adapter.$SERVICE_NS.svc"
-	bash scripts/bootstrap-mtls.sh --out-dir "$work/tls" --api-san "$api_dns" --control-sans "$runner_dns"
+	bootstrap_service_tls "$work" --api-san "$api_dns" --control-sans "$runner_dns"
 	openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$adapter_dns" \
 		-keyout "$work/adapter.key" -out "$work/adapter.csr"
 	printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$adapter_dns" >"$work/adapter.ext"
@@ -170,18 +171,7 @@ ENV
 	install_secret substrate-remote-api-env --from-env-file="$work/api.env"
 fi
 
-api_image="n8n-substrate-api:kind"
-if [[ -n $KIND_IMAGE_REGISTRY ]]; then
-	api_image="$KIND_IMAGE_REGISTRY/n8n-ci/sandbox-api:kind"
-fi
-docker build -f Dockerfile.api -t "$api_image" .
-if [[ -n $KIND_IMAGE_REGISTRY ]]; then
-	docker push "$api_image"
-	api_image="$api_image@$(crane digest "$api_image")"
-else
-	kind load docker-image --name "$KIND_CLUSTER" "$api_image"
-fi
-SANDBOX_API_IMAGE="$api_image" envsubst <"$assets/sandbox-api.yaml" | k -n "$SERVICE_NS" apply -f -
+envsubst <"$assets/sandbox-api.yaml" | k -n "$SERVICE_NS" apply -f -
 k -n "$SERVICE_NS" rollout status deployment/sandbox-api --timeout=180s
 
 worker_ready() {
