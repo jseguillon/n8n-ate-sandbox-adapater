@@ -35,7 +35,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: runner
-          image: "${RUNNER_IMAGE}"
+          image: docker.io/n8nio/n8n-sandbox-service-runner-remote:1.20.0@sha256:00803aef11df074df627fe0320db29a8c7ebaefd2f1f6fbf26db03b6302478e8
           ports:
             - {name: https, containerPort: 8080}
             - {name: grpc, containerPort: 9091}

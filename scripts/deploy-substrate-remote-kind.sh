@@ -22,7 +22,6 @@ cd "$root"
 : "${ATE_TOKEN_AUDIENCE:=api.ate-system.svc}"
 : "${RUNNER_ID:=substrate-remote-runner-0}"
 : "${ADAPTER_IMAGE:=n8n-substrate-adapter:kind}"
-: "${RUNNER_IMAGE:=n8n-runner-remote:kind}"
 : "${KIND_IMAGE_REGISTRY:=}"
 : "${deploy_mode:=manifest}"
 : "${image_path:=n8n-ci}"
@@ -40,7 +39,7 @@ fi
 }
 
 export SERVICE_NS ATESPACE ACTOR_TEMPLATE ATE_WORKLOAD SANDBOX_IMAGE ROUTER_ORIGIN
-export RUNNER_REGISTRATION_SECRET RUNNER_TLS_SECRET ATE_API_ENDPOINT ATE_TOKEN_AUDIENCE RUNNER_ID ADAPTER_IMAGE RUNNER_IMAGE
+export RUNNER_REGISTRATION_SECRET RUNNER_TLS_SECRET ATE_API_ENDPOINT ATE_TOKEN_AUDIENCE RUNNER_ID ADAPTER_IMAGE
 for tool in kubectl docker envsubst make; do
 	command -v "$tool" >/dev/null || {
 		echo "Missing required tool: $tool" >&2
@@ -94,7 +93,7 @@ for secret in "${secrets[@]}"; do
 done
 
 KUBECONFIG="$kubeconfig" KIND_CLUSTER="$KIND_CLUSTER" python3 scripts/configure-egress.py
-make substrate-remote-images ADAPTER_IMAGE="$ADAPTER_IMAGE" RUNNER_IMAGE="$RUNNER_IMAGE"
+make substrate-adapter-image ADAPTER_IMAGE="$ADAPTER_IMAGE"
 if [[ -n $KIND_IMAGE_REGISTRY ]]; then
 	# Use the cluster registry mirror when kind load cannot read containerd.
 	command -v crane >/dev/null || {
@@ -102,15 +101,11 @@ if [[ -n $KIND_IMAGE_REGISTRY ]]; then
 		exit 1
 	}
 	adapter_ref="$KIND_IMAGE_REGISTRY/$image_path/substrate-adapter:kind"
-	runner_ref="$KIND_IMAGE_REGISTRY/$image_path/runner-remote:kind"
 	docker tag "$ADAPTER_IMAGE" "$adapter_ref"
-	docker tag "$RUNNER_IMAGE" "$runner_ref"
 	docker push "$adapter_ref"
-	docker push "$runner_ref"
 	ADAPTER_IMAGE="$adapter_ref@$(crane digest "$adapter_ref")"
-	RUNNER_IMAGE="$runner_ref@$(crane digest "$runner_ref")"
 else
-	kind load docker-image --name "$KIND_CLUSTER" "$ADAPTER_IMAGE" "$RUNNER_IMAGE"
+	kind load docker-image --name "$KIND_CLUSTER" "$ADAPTER_IMAGE"
 fi
 
 if [[ $deploy_mode == helm ]]; then
