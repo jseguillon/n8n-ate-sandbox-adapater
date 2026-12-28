@@ -154,6 +154,10 @@ echo '::group::Bootstrap Kind and ATE'
 git clone -q --depth 1 --branch "$ate_version" https://github.com/agent-substrate/substrate.git "$work/substrate"
 (
 	cd "$work/substrate"
+	# One host registry serves both local builds. Atelet expects the Docker
+	# network alias kind-registry:5000 and has its own workspace image cache.
+	# Reserve the alias and check the host port before ATE can replace a
+	# registry with a different port mapping.
 	if docker inspect kind-registry >/dev/null 2>&1; then
 		echo "Existing kind-registry conflicts with ATE" >&2
 		exit 1

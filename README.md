@@ -19,7 +19,7 @@ The Kind deployment uses [Sandbox Service 1.20.0](https://github.com/n8n-io/n8n-
 
 See the [Helm chart](charts/substrate-adapter/README.md) for standalone installation. It uses ATE's projected Service DNS certificate, trust bundle and ServiceAccount token. The remote runner still requires a shared bearer token.
 
-For a separate full-stack Kind deployment with Helm 3.19.4, run the following command using the prerequisites below.
+For a separate full-stack Kind deployment with Helm 3.19.4, run the following command using the prerequisites below. This also starts or reuses the [local Docker registry](#local-docker-registry).
 
 ```sh
 ./scripts/deploy-kind.sh --helm
@@ -55,7 +55,19 @@ docker pull "$ADAPTER_IMAGE"
 
 ## Try the full stack on Kind
 
-Use a Linux Docker host with Go 1.27.5, Git, Make, Helm 3, Kind, kubectl, crane, jq or gojq, envsubst, OpenSSL, Python 3 and curl. Allow privileged Kind nodes and reserve ports 5001 and 18080. Kubernetes pulls the API and remote runner from Docker Hub by release tag. Docker builds the adapter and derived workspace locally. It installs ATE v1.0.1 and stock n8n 3.5.4.
+Use a Linux Docker host with Go 1.27.5, Git, Make, Helm 3, Kind, kubectl, crane, jq or gojq, envsubst, OpenSSL, Python 3 and curl. Allow privileged Kind nodes and reserve ports 5001 and 18080. The installer deploys ATE v1.0.1 and stock n8n 3.5.4.
+
+### Local Docker registry
+
+Both Kind variants use **one extra Docker container outside Kubernetes**. The [ATE cluster creation script](https://github.com/agent-substrate/substrate/blob/v1.0.1/hack/create-kind-cluster.sh#L54-L71) starts or reuses `registry:3`. Our installer names it `n8n-ate-registry`. It can remain running after you delete a Kind cluster.
+
+- Docker pushes the locally built adapter and workspace to `localhost:5001`.
+- On the Kind network, `kind-registry:5000` is the [address atelet expects](https://github.com/agent-substrate/substrate/blob/v1.0.1/manifests/ate-install/kind/atelet/kustomization.yaml#L34). The name is an alias for the same container. Atelet pulls workspace images into its own cache, so `kind load docker-image` alone cannot supply them.
+- Kubernetes pulls the Sandbox Service API and remote runner directly from Docker Hub by release tag.
+
+The installer stops if an object named `kind-registry` already exists or if the existing registry lacks the expected port mapping. This prevents the upstream script from replacing a registry with a different port.
+
+### Run the Kind test
 
 ```sh
 make test
