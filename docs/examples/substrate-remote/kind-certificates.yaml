@@ -1,0 +1,50 @@
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: sandbox-selfsigned
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: sandbox-ca
+spec:
+  isCA: true
+  commonName: sandbox-kind-ca
+  subject:
+    organizations: [sandbox-kind]
+  secretName: sandbox-ca
+  issuerRef:
+    name: sandbox-selfsigned
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: sandbox-ca
+spec:
+  ca:
+    secretName: sandbox-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: runner-registration
+spec:
+  secretName: ${RUNNER_TLS_SECRET}-registration
+  issuerRef:
+    name: sandbox-ca
+  commonName: substrate-remote-runner
+  usages: [client auth]
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: runner-control
+spec:
+  secretName: ${RUNNER_TLS_SECRET}-control
+  issuerRef:
+    name: sandbox-ca
+  dnsNames:
+    - substrate-remote-runner-0.substrate-remote-runner.${SERVICE_NS}.svc
+  usages: [server auth]

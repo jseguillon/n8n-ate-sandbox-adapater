@@ -51,7 +51,7 @@ docker pull "$ADAPTER_IMAGE"
 1. Configure [destination filtering](#workspace-network-access) before connecting the runner. Provision an ATE WorkerPool and Atespace. Configure the [access policy](docs/examples/substrate-remote/access-policy.yaml) for the adapter ServiceAccount.
 2. Create the [ActorTemplate](docs/examples/substrate-remote/actor-template.yaml) with the worker selector and the same workspace image digest used by the runner. Wait for its golden tag.
 3. Configure the [adapter](docs/examples/substrate-remote/workloads.yaml) and [runner](docs/examples/substrate-remote/runner.yaml) with the identities, Secrets and resource limits described below. Set the adapter image to the published revision. The examples use shell variable substitution.
-4. Connect the runner to your Sandbox Service API. The [Kind values](docs/examples/substrate-remote/sandbox-service-values.yaml) show the auth and TLS Secret keys expected by the official chart. They disable API persistence for testing.
+4. Connect the runner to your Sandbox Service API. The [Kind values](docs/examples/substrate-remote/sandbox-service-values.yaml) show the auth Secret keys and cert-manager Issuer expected by the official chart. They disable API persistence for testing.
 
 ## Try the full stack on Kind
 
@@ -62,9 +62,11 @@ make test
 ./scripts/deploy-kind.sh
 ```
 
+Kind installs cert-manager and a [namespace-scoped test CA](docs/examples/substrate-remote/kind-certificates.yaml). The API chart requests its own certificates. The external runner mounts separate registration and control Secrets with the suffixes `-registration` and `-control` on `RUNNER_TLS_SECRET`. The manifest deployment uses this CA for the adapter server too. The Helm adapter keeps its projected ATE certificate.
+
 Both Kind variants install the API with the [official Helm chart 0.19.11](https://github.com/n8n-io/n8n-sandbox-service/tree/service/v1.20.0/charts/n8n-sandbox-service). The chart's built-in runner uses Docker-in-Docker, so `dataPlane.mode: external` leaves the [remote runner](docs/examples/substrate-remote/runner.yaml) in a separate StatefulSet with its ATE credentials. The `--helm` flag selects Helm for the adapter as well.
 
-`make sandbox-service-chart DESTDIR="$work"` downloads the release archive, verifies its SHA-256 and extracts only the chart and upstream mTLS helper into an existing temporary directory. See the [remote adapter guide](https://github.com/n8n-io/n8n-sandbox-service/blob/service/v1.20.0/docs/remote-runtime-adapter-guide.md) for the protocol.
+`make sandbox-service-chart DESTDIR="$work"` downloads the release archive, verifies its SHA-256 and extracts only the chart into an existing temporary directory. See the [remote adapter guide](https://github.com/n8n-io/n8n-sandbox-service/blob/service/v1.20.0/docs/remote-runtime-adapter-guide.md) for the protocol.
 
 Keep the API, runner and workspace base on the same release. Use a fresh cluster for upgrades. The installer exits if the target Kind cluster already exists.
 

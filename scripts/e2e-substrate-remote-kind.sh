@@ -64,7 +64,7 @@ ate_version=v1.0.1
 ate_images=ghcr.io/agent-substrate/substrate
 worker_ns=sandbox-workers
 api_dns="sandbox-api.$SERVICE_NS.svc"
-runner_dns="substrate-remote-runner-0.substrate-remote-runner.$SERVICE_NS.svc"
+
 context="kind-$KIND_CLUSTER"
 forward_pid=
 
@@ -206,25 +206,12 @@ docker push "$image"
 export SANDBOX_IMAGE
 SANDBOX_IMAGE="$image@$(crane digest "$image")"
 make sandbox-service-chart DESTDIR="$work"
-bash "$work/bootstrap-mtls.sh" --out-dir "$work/tls" --api-san "$api_dns" --control-sans "$runner_dns"
-if [[ $deploy_mode == manifest ]]; then
-	adapter_dns="substrate-remote-adapter.$SERVICE_NS.svc"
-	openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$adapter_dns" \
-		-keyout "$work/adapter.key" -out "$work/adapter.csr" 2>/dev/null
-	printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$adapter_dns" >"$work/adapter.ext"
-	openssl x509 -req -in "$work/adapter.csr" -CA "$work/tls/ca.crt" -CAkey "$work/tls/ca.key" -CAcreateserial \
-		-days 1 -extfile "$work/adapter.ext" -out "$work/adapter.crt" 2>/dev/null
-	k -n "$SERVICE_NS" create secret generic substrate-remote-tls \
-		--from-file=ca.crt="$work/tls/ca.crt" --from-file=tls.crt="$work/adapter.crt" --from-file=tls.key="$work/adapter.key"
-fi
-
+bash scripts/install-kind-certificates.sh
 api_key=$(openssl rand -hex 32)
 runner_key=$(openssl rand -hex 32)
 registration=$(openssl rand -hex 32)
 adapter_key=$(openssl rand -hex 32)
 printf '%s' "$adapter_key" | k -n "$SERVICE_NS" create secret generic substrate-remote-auth --from-file=token=/dev/stdin
-k -n "$SERVICE_NS" create secret generic "$RUNNER_TLS_SECRET" --from-file="$work/tls/runner"
-k -n "$SERVICE_NS" create secret generic substrate-remote-api-tls --from-file="$work/tls/api"
 cat >"$work/runner.env" <<ENV
 SANDBOX_RUNNER_API_KEYS=$runner_key
 SANDBOX_RUNNER_API_GRPC_ADDR=$api_dns:9090

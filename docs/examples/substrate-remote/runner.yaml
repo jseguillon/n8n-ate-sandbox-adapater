@@ -73,7 +73,19 @@ spec:
             items:
               - {key: ca.crt, path: ca.crt}
         - name: runner-tls
-          secret: {secretName: "${RUNNER_TLS_SECRET}"}
+          projected:
+            sources:
+              - secret:
+                  name: "${RUNNER_TLS_SECRET}-registration"
+                  items:
+                    - {key: ca.crt, path: ca.crt}
+                    - {key: tls.crt, path: grpc-client.crt}
+                    - {key: tls.key, path: grpc-client.key}
+              - secret:
+                  name: "${RUNNER_TLS_SECRET}-control"
+                  items:
+                    - {key: tls.crt, path: control-grpc-server.crt}
+                    - {key: tls.key, path: control-grpc-server.key}
         - name: data
           emptyDir: {}
         - name: identity

@@ -89,7 +89,7 @@ case "$namespace" in
 		bash scripts/bootstrap-substrate-remote-kind.sh
 	;;
 esac
-secrets=(substrate-remote-auth "$RUNNER_REGISTRATION_SECRET" "$RUNNER_TLS_SECRET")
+secrets=(substrate-remote-auth "$RUNNER_REGISTRATION_SECRET" "${RUNNER_TLS_SECRET}-registration" "${RUNNER_TLS_SECRET}-control")
 if [[ $deploy_mode == manifest ]]; then secrets+=(substrate-remote-tls); fi
 for secret in "${secrets[@]}"; do
 	if ! "${kubectl_cmd[@]}" -n "$SERVICE_NS" get secret "$secret" -o name >/dev/null; then

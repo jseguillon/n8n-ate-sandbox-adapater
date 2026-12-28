@@ -11,16 +11,11 @@ auth:
     runnerApiKey: SANDBOX_API_RUNNER_API_KEY
 
 tls:
-  mode: existingSecret
-  certificates:
-    apiRegistrationServer:
-      secretName: substrate-remote-api-tls
-      certFileKey: grpc-server.crt
-      keyFileKey: grpc-server.key
-    apiControlClient:
-      secretName: substrate-remote-api-tls
-      certFileKey: control-grpc-api-client.crt
-      keyFileKey: control-grpc-api-client.key
+  mode: certManager
+  certManager:
+    issuerRef:
+      name: sandbox-ca
+      kind: Issuer
 
 api:
   image:
