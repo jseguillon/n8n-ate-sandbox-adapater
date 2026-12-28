@@ -231,6 +231,8 @@ helm install n8n oci://ghcr.io/n8n-io/n8n-helm-chart/n8n --version 2.1.0 \
 	-f docs/examples/kind/n8n/values.yaml --wait --timeout 5m
 if ((runner_count > 1)); then
 	kubectl --context "$context" -n "$SERVICE_NS" scale statefulset sandbox-sysbox-runner --replicas="$runner_count"
+	# The API can register a runner before Kubernetes publishes its pod DNS record.
+	kubectl --context "$context" -n "$SERVICE_NS" rollout status statefulset/sandbox-sysbox-runner --timeout=180s
 fi
 k -n "$SERVICE_NS" port-forward --address 127.0.0.1 service/sandbox-api "$api_port:8080" >"$work/port-forward.log" 2>&1 &
 forward_pid=$!
