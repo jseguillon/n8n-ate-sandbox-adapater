@@ -35,7 +35,7 @@ helm status substrate-remote-adapter -n sandbox-system
 kubectl -n sandbox-system port-forward deployment/n8n 5679:5678
 ```
 
-Open http://localhost:5679. Rerunning the script rebuilds the adapter. A runner restart can delete workspaces. To upgrade only the adapter, use Helm with the current release values.
+Open http://localhost:5679. A runner restart can delete workspaces. To upgrade only the adapter, use Helm with the current release values.
 
 ## Use the adapter with an existing cluster
 
@@ -66,11 +66,11 @@ Both Kind variants install the API with the [official Helm chart 0.19.11](https:
 
 `make sandbox-service-chart DESTDIR="$work"` downloads the release archive, verifies its SHA-256 and extracts only the chart and upstream mTLS helper into an existing temporary directory. See the [remote adapter guide](https://github.com/n8n-io/n8n-sandbox-service/blob/service/v1.20.0/docs/remote-runtime-adapter-guide.md) for the protocol.
 
-Keep the API, runner and workspace base on the same release. Use a fresh cluster for upgrades. The Kind test rejects an existing deployment if its API or runner image reference differs from the release pins.
+Keep the API, runner and workspace base on the same release. Use a fresh cluster for upgrades. The installer exits if the target Kind cluster already exists.
 
 [Dockerfile.workspace](Dockerfile.workspace) pins the official n8n sandbox image by digest and installs workflow SDK 1.5.2 for n8n 3.5.4. Match the SDK version when updating n8n. On a fresh install the script pushes the derived image to the Kind registry and passes its digest as `SANDBOX_IMAGE` to both the ActorTemplate and the runner. If you call `deploy-substrate-remote-kind.sh` directly, supply that same digest-pinned image reference.
 
-The Kind test checks offline DNS, public HTTPS and private IP denial. It installs the deployed Assistant manifest in an offline Actor, writes different files in two isolated workspaces, streams execution output, waits for an idle suspend and verifies the Actor UID and file after resume. Test workspaces are left to suspend naturally. A repeat run on an existing Kind deployment reuses the platform, API and workspace image and rebuilds the adapter. Restarting the runner can delete its old workspaces.
+The Kind test checks offline DNS, public HTTPS and private IP denial. It installs the deployed Assistant manifest in an offline Actor, writes different files in two isolated workspaces, streams execution output, waits for an idle suspend and verifies the Actor UID and file after resume. Test workspaces are left to suspend naturally. Restarting the runner can delete its old workspaces.
 
 Open http://localhost:5678 after running these commands in a separate shell.
 

@@ -145,54 +145,40 @@ wait_for() {
 
 assets=docs/examples/substrate-remote
 kind_clusters=$(kind get clusters)
-if grep -Fxq "$KIND_CLUSTER" <<<"$kind_clusters"; then
-	$local_run || exit 1
-	kind get kubeconfig --name "$KIND_CLUSTER" >"$KUBECONFIG"
-	api_image=$(k -n "$SERVICE_NS" get deployment sandbox-api -o jsonpath='{.spec.template.spec.containers[0].image}')
-	runner_image=$(k -n "$SERVICE_NS" get sts substrate-remote-runner -o jsonpath='{.spec.template.spec.containers[0].image}')
-	expected_api=$(awk '$1 == "repository:" {repo=$2} $1 == "tag:" {gsub(/"/, "", $2); print repo ":" $2}' "$assets/sandbox-service-values.yaml")
-	expected_runner=$(awk '$1 == "image:" {print $2}' "$assets/runner.yaml")
-	if [[ $api_image != "$expected_api" || $runner_image != "$expected_runner" ]]; then
-		echo "Sandbox Service images differ from the release pins. Use a fresh Kind cluster." >&2
+if grep -Fxq -- "$KIND_CLUSTER" <<<"$kind_clusters"; then
+	echo "Kind cluster $KIND_CLUSTER already exists. Use a fresh cluster." >&2
+	exit 1
+fi
+
+echo '::group::Bootstrap Kind and ATE'
+git clone -q --depth 1 --branch "$ate_version" https://github.com/agent-substrate/substrate.git "$work/substrate"
+(
+	cd "$work/substrate"
+	if docker inspect kind-registry >/dev/null 2>&1; then
+		echo "Existing kind-registry conflicts with ATE" >&2
 		exit 1
 	fi
-	k -n "$SERVICE_NS" get secret api-ci-env >/dev/null
-	api_key=$(k -n "$SERVICE_NS" get secret api-ci-env -o jsonpath='{.data.SANDBOX_API_KEYS}' | base64 -d)
-	ACTOR_TEMPLATE=$(k -n "$SERVICE_NS" get deployment substrate-remote-adapter -o json | jq -er '.spec.template.spec.containers[0].env[] | select(.name=="SUBSTRATE_ACTOR_TEMPLATE") | .value')
-	export SANDBOX_IMAGE
-	SANDBOX_IMAGE=$(k -n "$SERVICE_NS" get sts substrate-remote-runner -o json | jq -r '.spec.template.spec.containers[0].env[] | select(.name|endswith("_IMAGE")) | .value' | head -1)
-	git clone -q --depth 1 --branch "$ate_version" https://github.com/agent-substrate/substrate.git "$work/substrate"
-	(cd "$work/substrate" && go build -o "$work/kubectl-ate" ./cmd/kubectl-ate)
-else
-	echo '::group::Bootstrap Kind and ATE'
-	git clone -q --depth 1 --branch "$ate_version" https://github.com/agent-substrate/substrate.git "$work/substrate"
-	(
-		cd "$work/substrate"
-		if docker inspect kind-registry >/dev/null 2>&1; then
-			echo "Existing kind-registry conflicts with ATE" >&2
-			exit 1
-		fi
-		if docker inspect n8n-ate-registry >/dev/null 2>&1 && ! docker port n8n-ate-registry 5000/tcp | grep -Fxq '127.0.0.1:5001'; then
-			echo 'Existing n8n-ate-registry must be running on port 5001' >&2
-			exit 1
-		fi
-		sed -i 's/reg_name="kind-registry"/reg_name="n8n-ate-registry"/;s/docker network connect "kind"/docker network connect --alias kind-registry "kind"/' hack/create-kind-cluster.sh
-		KIND_CLUSTER_NAME="$KIND_CLUSTER" KIND_REGISTRY_PORT=5001 IP_FAMILY=ipv4 bash hack/create-kind-cluster.sh
-		go build -o "$work/kubectl-ate" ./cmd/kubectl-ate
-		go run ./cmd/ate-setup --no-dev-env --kubeconfig "$KUBECONFIG" --context "$context" \
-			deploy ate-system --kind --kind-cluster-name "$KIND_CLUSTER" --namespace ate-system \
-			--image-repo "$ate_images" --image-tag "$ate_version" --sandbox-classes=gvisor \
-			--credential-provider='{"enabled":false}' \
-			--ingress-allowed-spiffe-ids="spiffe://cluster.local/ns/$SERVICE_NS/sa/substrate-remote-runner" \
-			--rollout-timeout 8m
-	)
-	k -n ate-system wait --for=condition=complete job/rustfs-bucket-init --timeout=3m
-	k create namespace "$SERVICE_NS"
-	k label namespace "$SERVICE_NS" ate.dev/api-access=true
-	k create namespace "$worker_ns"
-	k label namespace "$worker_ns" pod-security.kubernetes.io/enforce=privileged
-	worker_digest=$(crane digest "$ate_images/ateworker-gvisor:$ate_version")
-	k -n "$worker_ns" create -f - <<YAML
+	if docker inspect n8n-ate-registry >/dev/null 2>&1 && ! docker port n8n-ate-registry 5000/tcp | grep -Fxq '127.0.0.1:5001'; then
+		echo 'Existing n8n-ate-registry must be running on port 5001' >&2
+		exit 1
+	fi
+	sed -i 's/reg_name="kind-registry"/reg_name="n8n-ate-registry"/;s/docker network connect "kind"/docker network connect --alias kind-registry "kind"/' hack/create-kind-cluster.sh
+	KIND_CLUSTER_NAME="$KIND_CLUSTER" KIND_REGISTRY_PORT=5001 IP_FAMILY=ipv4 bash hack/create-kind-cluster.sh
+	go build -o "$work/kubectl-ate" ./cmd/kubectl-ate
+	go run ./cmd/ate-setup --no-dev-env --kubeconfig "$KUBECONFIG" --context "$context" \
+		deploy ate-system --kind --kind-cluster-name "$KIND_CLUSTER" --namespace ate-system \
+		--image-repo "$ate_images" --image-tag "$ate_version" --sandbox-classes=gvisor \
+		--credential-provider='{"enabled":false}' \
+		--ingress-allowed-spiffe-ids="spiffe://cluster.local/ns/$SERVICE_NS/sa/substrate-remote-runner" \
+		--rollout-timeout 8m
+)
+k -n ate-system wait --for=condition=complete job/rustfs-bucket-init --timeout=3m
+k create namespace "$SERVICE_NS"
+k label namespace "$SERVICE_NS" ate.dev/api-access=true
+k create namespace "$worker_ns"
+k label namespace "$worker_ns" pod-security.kubernetes.io/enforce=privileged
+worker_digest=$(crane digest "$ate_images/ateworker-gvisor:$ate_version")
+k -n "$worker_ns" create -f - <<YAML
 apiVersion: ate.dev/v1
 kind: WorkerPool
 metadata:
@@ -209,37 +195,37 @@ spec:
       requests: {cpu: "1", memory: 4Gi}
       limits: {cpu: "3", memory: 4Gi}
 YAML
-	ate create atespace "$ATESPACE"
-	envsubst <docs/examples/substrate-remote/access-policy.yaml | ate create access-policy --atespace "$ATESPACE" --filename -
-	echo '::endgroup::'
+ate create atespace "$ATESPACE"
+envsubst <docs/examples/substrate-remote/access-policy.yaml | ate create access-policy --atespace "$ATESPACE" --filename -
+echo '::endgroup::'
 
-	echo '::group::Build the workspace image and deploy the sandbox API'
-	image="$KIND_IMAGE_REGISTRY/$image_path/workspace:smoke"
-	docker build -f Dockerfile.workspace -t "$image" .
-	docker push "$image"
-	export SANDBOX_IMAGE
-	SANDBOX_IMAGE="$image@$(crane digest "$image")"
-	make sandbox-service-chart DESTDIR="$work"
-	bash "$work/bootstrap-mtls.sh" --out-dir "$work/tls" --api-san "$api_dns" --control-sans "$runner_dns"
-	if [[ $deploy_mode == manifest ]]; then
-		adapter_dns="substrate-remote-adapter.$SERVICE_NS.svc"
-		openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$adapter_dns" \
-			-keyout "$work/adapter.key" -out "$work/adapter.csr" 2>/dev/null
-		printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$adapter_dns" >"$work/adapter.ext"
-		openssl x509 -req -in "$work/adapter.csr" -CA "$work/tls/ca.crt" -CAkey "$work/tls/ca.key" -CAcreateserial \
-			-days 1 -extfile "$work/adapter.ext" -out "$work/adapter.crt" 2>/dev/null
-		k -n "$SERVICE_NS" create secret generic substrate-remote-tls \
-			--from-file=ca.crt="$work/tls/ca.crt" --from-file=tls.crt="$work/adapter.crt" --from-file=tls.key="$work/adapter.key"
-	fi
+echo '::group::Build the workspace image and deploy the sandbox API'
+image="$KIND_IMAGE_REGISTRY/$image_path/workspace:smoke"
+docker build -f Dockerfile.workspace -t "$image" .
+docker push "$image"
+export SANDBOX_IMAGE
+SANDBOX_IMAGE="$image@$(crane digest "$image")"
+make sandbox-service-chart DESTDIR="$work"
+bash "$work/bootstrap-mtls.sh" --out-dir "$work/tls" --api-san "$api_dns" --control-sans "$runner_dns"
+if [[ $deploy_mode == manifest ]]; then
+	adapter_dns="substrate-remote-adapter.$SERVICE_NS.svc"
+	openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$adapter_dns" \
+		-keyout "$work/adapter.key" -out "$work/adapter.csr" 2>/dev/null
+	printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$adapter_dns" >"$work/adapter.ext"
+	openssl x509 -req -in "$work/adapter.csr" -CA "$work/tls/ca.crt" -CAkey "$work/tls/ca.key" -CAcreateserial \
+		-days 1 -extfile "$work/adapter.ext" -out "$work/adapter.crt" 2>/dev/null
+	k -n "$SERVICE_NS" create secret generic substrate-remote-tls \
+		--from-file=ca.crt="$work/tls/ca.crt" --from-file=tls.crt="$work/adapter.crt" --from-file=tls.key="$work/adapter.key"
+fi
 
-	api_key=$(openssl rand -hex 32)
-	runner_key=$(openssl rand -hex 32)
-	registration=$(openssl rand -hex 32)
-	adapter_key=$(openssl rand -hex 32)
-	printf '%s' "$adapter_key" | k -n "$SERVICE_NS" create secret generic substrate-remote-auth --from-file=token=/dev/stdin
-	k -n "$SERVICE_NS" create secret generic "$RUNNER_TLS_SECRET" --from-file="$work/tls/runner"
-	k -n "$SERVICE_NS" create secret generic substrate-remote-api-tls --from-file="$work/tls/api"
-	cat >"$work/runner.env" <<ENV
+api_key=$(openssl rand -hex 32)
+runner_key=$(openssl rand -hex 32)
+registration=$(openssl rand -hex 32)
+adapter_key=$(openssl rand -hex 32)
+printf '%s' "$adapter_key" | k -n "$SERVICE_NS" create secret generic substrate-remote-auth --from-file=token=/dev/stdin
+k -n "$SERVICE_NS" create secret generic "$RUNNER_TLS_SECRET" --from-file="$work/tls/runner"
+k -n "$SERVICE_NS" create secret generic substrate-remote-api-tls --from-file="$work/tls/api"
+cat >"$work/runner.env" <<ENV
 SANDBOX_RUNNER_API_KEYS=$runner_key
 SANDBOX_RUNNER_API_GRPC_ADDR=$api_dns:9090
 SANDBOX_RUNNER_REGISTRATION_TOKEN=$registration
@@ -250,26 +236,25 @@ SANDBOX_RUNNER_CONTROL_GRPC_TLS_CERT_FILE=/runner-tls/control-grpc-server.crt
 SANDBOX_RUNNER_CONTROL_GRPC_TLS_KEY_FILE=/runner-tls/control-grpc-server.key
 SANDBOX_RUNNER_CONTROL_GRPC_TLS_CLIENT_CA_FILE=/runner-tls/ca.crt
 ENV
-	cat >"$work/api.env" <<ENV
+cat >"$work/api.env" <<ENV
 SANDBOX_API_KEYS=$api_key
 SANDBOX_API_RUNNER_API_KEY=$runner_key
 SANDBOX_API_RUNNER_REGISTRATION_TOKEN=$registration
 ENV
-	k -n "$SERVICE_NS" create secret generic "$RUNNER_REGISTRATION_SECRET" --from-env-file="$work/runner.env"
-	k -n "$SERVICE_NS" create secret generic api-ci-env --from-env-file="$work/api.env"
-	helm upgrade --install sandbox "$work/n8n-sandbox-service" --kube-context "$context" -n "$SERVICE_NS" \
-		-f "$assets/sandbox-service-values.yaml" --set auth.existingSecret=api-ci-env \
-		--set-string api.config.idleStopAfter=18s,api.config.idleSweepInterval=2s \
-		--set-string 'api.extraEnv[0].name=SANDBOX_API_ACTIVITY_WRITE_INTERVAL,api.extraEnv[0].value=1s' \
-		--wait --timeout 3m
-	echo '::endgroup::'
+k -n "$SERVICE_NS" create secret generic "$RUNNER_REGISTRATION_SECRET" --from-env-file="$work/runner.env"
+k -n "$SERVICE_NS" create secret generic api-ci-env --from-env-file="$work/api.env"
+helm upgrade --install sandbox "$work/n8n-sandbox-service" --kube-context "$context" -n "$SERVICE_NS" \
+	-f "$assets/sandbox-service-values.yaml" --set auth.existingSecret=api-ci-env \
+	--set-string api.config.idleStopAfter=18s,api.config.idleSweepInterval=2s \
+	--set-string 'api.extraEnv[0].name=SANDBOX_API_ACTIVITY_WRITE_INTERVAL,api.extraEnv[0].value=1s' \
+	--wait --timeout 3m
+echo '::endgroup::'
 
-	worker_ready() {
-		ate get workers --namespace "$worker_ns" --selector "workload=$ATE_WORKLOAD" -o json |
-			jq -e --argjson count "$worker_count" '[.workers[]? | select(.status.state == "WORKER_STATE_ACTIVE")] | length >= $count' >/dev/null
-	}
-	wait_for 'gVisor worker' 240 worker_ready
-fi
+worker_ready() {
+	ate get workers --namespace "$worker_ns" --selector "workload=$ATE_WORKLOAD" -o json |
+		jq -e --argjson count "$worker_count" '[.workers[]? | select(.status.state == "WORKER_STATE_ACTIVE")] | length >= $count' >/dev/null
+}
+wait_for 'gVisor worker' 240 worker_ready
 python3 scripts/configure-egress.py
 if ! ate --preview get actor-template "$ACTOR_TEMPLATE" --atespace "$ATESPACE" >/dev/null 2>&1; then
 	envsubst <docs/examples/substrate-remote/actor-template.yaml | ate --preview create actor-template --filename -
@@ -284,7 +269,7 @@ golden_ready() {
 	jq -e '.status.goldenSnapshotStatus.goldenTag.name | length > 0' <<<"$snapshot" >/dev/null
 }
 wait_for 'golden ROOTFS snapshot' 300 golden_ready
-bash scripts/deploy-substrate-remote-kind.sh
+bash scripts/deploy-substrate-remote-kind.sh --prepared
 k -n "$SERVICE_NS" apply -f docs/n8n.yaml
 k -n "$SERVICE_NS" rollout status deployment/n8n --timeout=300s
 k -n "$SERVICE_NS" port-forward --address 127.0.0.1 service/sandbox-api "$api_port:8080" >"$work/port-forward.log" 2>&1 &

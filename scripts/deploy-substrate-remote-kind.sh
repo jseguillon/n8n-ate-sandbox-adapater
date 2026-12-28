@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Create a disposable Kind cluster if needed and deploy the remote-runtime workloads.
+# Deploy to a new cluster or the cluster just prepared by the Kind test.
 set -euo pipefail
 
 if ! command -v kind >/dev/null; then
@@ -57,7 +57,14 @@ kubeconfig_dir=$(mktemp -d)
 trap 'rm -rf -- "$kubeconfig_dir"' EXIT
 kubeconfig="$kubeconfig_dir/config"
 if grep -Fxq -- "$KIND_CLUSTER" <<<"$kind_clusters"; then
-	kind get kubeconfig --name "$KIND_CLUSTER" >"$kubeconfig"
+	[[ ${1:-} == --prepared ]] || {
+		echo "Kind cluster $KIND_CLUSTER already exists. Use a fresh cluster." >&2
+		exit 1
+	}
+	cp "${KUBECONFIG:?Missing prepared Kind kubeconfig}" "$kubeconfig"
+elif [[ ${1:-} == --prepared ]]; then
+	echo "Prepared Kind cluster $KIND_CLUSTER is missing." >&2
+	exit 1
 else
 	printf 'Creating Kind cluster %s\n' "$KIND_CLUSTER"
 	kind create cluster --name "$KIND_CLUSTER" --kubeconfig "$kubeconfig" --wait 120s --config - <<'YAML'
