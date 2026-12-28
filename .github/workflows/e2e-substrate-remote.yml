@@ -53,7 +53,7 @@ jobs:
           go install github.com/google/go-containerregistry/cmd/crane@v0.22.1
       - name: Test Helm installation, workspace routing, capacity and resume
         id: kind-test
-        run: ./scripts/e2e-substrate-remote-kind.sh --helm
+        run: ./scripts/e2e-substrate-remote-kind.sh
       - name: Summarize the Kind tests
         if: ${{ always() }}
         env:

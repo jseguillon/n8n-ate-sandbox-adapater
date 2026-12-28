@@ -42,7 +42,7 @@ runner:
     - name: SANDBOX_RUNNER_REMOTE_ADAPTER_TOKEN
       valueFrom:
         secretKeyRef: {name: substrate-remote-auth, key: token}
-    - {name: SANDBOX_RUNNER_REMOTE_ADAPTER_CA_FILE, value: "${ADAPTER_CA_FILE}"}
+    - {name: SANDBOX_RUNNER_REMOTE_ADAPTER_CA_FILE, value: /ate/ca.crt}
     - {name: SANDBOX_RUNNER_REMOTE_SANDBOX_IMAGE, value: "${SANDBOX_IMAGE}"}
     - {name: SANDBOX_RUNNER_REMOTE_DAEMON_CA_FILE, value: /ate/ca.crt}
     - {name: SANDBOX_RUNNER_REMOTE_DAEMON_CERT_FILE, value: /ate/bundle.pem}
@@ -64,9 +64,3 @@ runner:
               signerName: podidentity.podcert.ate.dev/identity
               credentialBundlePath: bundle.pem
               keyType: ECDSAP256
-          # Only the manifest deployment uses a cert-manager adapter certificate.
-          - secret:
-              name: substrate-remote-tls
-              optional: true
-              items:
-                - {key: ca.crt, path: adapter-ca.crt}

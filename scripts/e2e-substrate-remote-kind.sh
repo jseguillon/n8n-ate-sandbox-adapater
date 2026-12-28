@@ -12,20 +12,13 @@ if [[ ${1:-} == --local ]]; then
 	local_run=true
 	shift
 fi
-export deploy_mode=manifest
-api_port=18080
-image_path=n8n-ci
-if [[ ${1:-} == --helm ]]; then
-	deploy_mode=helm
-	shift
-	helm lint --strict "$(dirname "$0")/../charts/substrate-adapter"
-fi
 if (($#)); then
-	echo "Usage: deploy-kind.sh [--helm]" >&2
+	echo "Usage: deploy-kind.sh" >&2
 	exit 2
 fi
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
+helm lint --strict charts/substrate-adapter
 work=$(mktemp -d)
 if ! command -v jq >/dev/null; then
 	gojq_path=$(command -v gojq || printf '%s/bin/gojq' "$(go env GOPATH)")
@@ -40,14 +33,13 @@ artifacts="${RUNNER_TEMP:-$work}/substrate-kind-diagnostics"
 mkdir -p "$artifacts"
 export KUBECONFIG="$work/kubeconfig"
 if $local_run; then
-	export KIND_CLUSTER=n8n-ate
-	if [[ $deploy_mode == helm ]]; then
-		KIND_CLUSTER=n8n-ate-helm
-		api_port=18081
-		image_path=n8n-helm
-	fi
+	export KIND_CLUSTER=n8n-ate-helm
+	api_port=18081
+	image_path=n8n-helm
 	worker_count=${ATE_WORKER_COUNT:-3}
 else
+	api_port=18080
+	image_path=n8n-ci
 	worker_count=1
 	export KIND_CLUSTER="n8n-remote-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 fi
@@ -219,8 +211,6 @@ SANDBOX_API_RUNNER_API_KEY=$runner_key
 SANDBOX_API_RUNNER_REGISTRATION_TOKEN=$registration
 ENV
 k -n "$SERVICE_NS" create secret generic api-ci-env --from-env-file="$work/api.env"
-export ADAPTER_CA_FILE=/ate/adapter-ca.crt
-if [[ ${deploy_mode:-manifest} == helm ]]; then ADAPTER_CA_FILE=/ate/ca.crt; fi
 envsubst <"$assets/sandbox-service-values.yaml" >"$work/service-values.yaml"
 helm upgrade --install sandbox oci://ghcr.io/n8n-io/n8n-sandbox-service/n8n-sandbox-service --version 0.19.11 --kube-context "$context" -n "$SERVICE_NS" \
 	-f "$work/service-values.yaml" --set auth.existingSecret=api-ci-env \

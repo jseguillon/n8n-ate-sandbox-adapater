@@ -20,7 +20,6 @@ cd "$root"
 : "${ATE_TOKEN_AUDIENCE:=api.ate-system.svc}"
 : "${RUNNER_ID:=sandbox-sysbox-runner-0}"
 : "${ADAPTER_IMAGE:=n8n-substrate-adapter:kind}"
-: "${deploy_mode:=manifest}"
 [[ $SANDBOX_IMAGE =~ @sha256:[a-f0-9]{64}$ ]] || {
 	echo "SANDBOX_IMAGE must be pinned by digest" >&2
 	exit 1
@@ -81,31 +80,19 @@ case "$namespace" in
 		bash scripts/bootstrap-substrate-remote-kind.sh
 	;;
 esac
-secrets=(substrate-remote-auth)
-if [[ $deploy_mode == manifest ]]; then secrets+=(substrate-remote-tls); fi
-for secret in "${secrets[@]}"; do
-	if ! "${kubectl_cmd[@]}" -n "$SERVICE_NS" get secret "$secret" -o name >/dev/null; then
-		printf 'Cannot read Secret %s in %s on kind-%s. See README.md for Kind setup.\n' \
-			"$secret" "$SERVICE_NS" "$KIND_CLUSTER" >&2
-		exit 1
-	fi
-done
+"${kubectl_cmd[@]}" -n "$SERVICE_NS" get secret substrate-remote-auth -o name >/dev/null
 
 KUBECONFIG="$kubeconfig" KIND_CLUSTER="$KIND_CLUSTER" python3 scripts/configure-egress.py
 make substrate-adapter-image ADAPTER_IMAGE="$ADAPTER_IMAGE"
 kind load docker-image --name "$KIND_CLUSTER" "$ADAPTER_IMAGE"
 
-if [[ $deploy_mode == helm ]]; then
-	helm upgrade --install substrate-remote-adapter charts/substrate-adapter \
-		--kubeconfig "$kubeconfig" --kube-context "kind-$KIND_CLUSTER" --namespace "$SERVICE_NS" \
-		--set-string image.repository="${ADAPTER_IMAGE%:*}" --set-string image.tag="${ADAPTER_IMAGE##*:}" \
-		--set-string runner.id="$RUNNER_ID" --set-string ate.atespace="$ATESPACE" \
-		--set-string ate.actorTemplate="$ACTOR_TEMPLATE" --set-string ate.apiEndpoint="$ATE_API_ENDPOINT" \
-		--set-string ate.tokenAudience="$ATE_TOKEN_AUDIENCE" --set-string ate.routerOrigin="$ROUTER_ORIGIN" \
-		--wait --timeout 3m
-else
-	envsubst <"$assets/workloads.yaml" | "${kubectl_cmd[@]}" -n "$SERVICE_NS" apply -f -
-fi
+helm upgrade --install substrate-remote-adapter charts/substrate-adapter \
+	--kubeconfig "$kubeconfig" --kube-context "kind-$KIND_CLUSTER" --namespace "$SERVICE_NS" \
+	--set-string image.repository="${ADAPTER_IMAGE%:*}" --set-string image.tag="${ADAPTER_IMAGE##*:}" \
+	--set-string runner.id="$RUNNER_ID" --set-string ate.atespace="$ATESPACE" \
+	--set-string ate.actorTemplate="$ACTOR_TEMPLATE" --set-string ate.apiEndpoint="$ATE_API_ENDPOINT" \
+	--set-string ate.tokenAudience="$ATE_TOKEN_AUDIENCE" --set-string ate.routerOrigin="$ROUTER_ORIGIN" \
+	--wait --timeout 3m
 "${kubectl_cmd[@]}" -n "$SERVICE_NS" rollout status deployment/substrate-remote-adapter --timeout=120s
 
 runner=("${kubectl_cmd[@]}" -n "$SERVICE_NS")

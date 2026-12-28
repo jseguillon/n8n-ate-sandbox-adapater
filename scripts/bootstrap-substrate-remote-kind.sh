@@ -15,18 +15,12 @@ k() { kubectl --kubeconfig "$KUBECONFIG" --context "$context" "$@"; }
 ate() { "$work/kubectl-ate" --kubeconfig "$KUBECONFIG" --context "$context" "$@"; }
 
 install_certificates() {
-	local resources=(issuer/sandbox-ca)
 	helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager \
 		--version v1.22.0 --kube-context "$context" --namespace cert-manager --create-namespace \
 		--set crds.enabled=true --wait --timeout 5m
 
 	k -n "$SERVICE_NS" apply -f "$assets/kind-certificates.yaml"
-	# The Helm adapter uses the projected ATE Service DNS certificate.
-	if [[ ${deploy_mode:-manifest} == manifest ]]; then
-		envsubst <"$assets/adapter-certificate.yaml" | k -n "$SERVICE_NS" apply -f -
-		resources+=(certificate/substrate-remote-adapter)
-	fi
-	k -n "$SERVICE_NS" wait --for=condition=Ready --timeout=180s "${resources[@]}"
+	k -n "$SERVICE_NS" wait --for=condition=Ready --timeout=180s issuer/sandbox-ca
 }
 
 # The end-to-end test provisions its own workers and API.
@@ -162,8 +156,6 @@ ENV
 	install_secret substrate-remote-api-env --from-env-file="$work/api.env"
 fi
 
-export ADAPTER_CA_FILE=/ate/adapter-ca.crt
-if [[ ${deploy_mode:-manifest} == helm ]]; then ADAPTER_CA_FILE=/ate/ca.crt; fi
 envsubst <"$assets/sandbox-service-values.yaml" >"$work/service-values.yaml"
 helm upgrade --install sandbox oci://ghcr.io/n8n-io/n8n-sandbox-service/n8n-sandbox-service --version 0.19.11 --kube-context "$context" -n "$SERVICE_NS" \
 	-f "$work/service-values.yaml" --wait --timeout 3m
