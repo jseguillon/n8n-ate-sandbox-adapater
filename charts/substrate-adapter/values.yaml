@@ -24,7 +24,7 @@ runner:
 
 ate:
   atespace: n8n-workspaces
-  actorTemplate: ci-golden-rootfs
+  actorTemplate: n8n-golden-rootfs
   previousActorTemplate: ""
   # The adapter calls the ATE control API over TLS and reads the token for each RPC.
   apiEndpoint: api.ate-system.svc:443

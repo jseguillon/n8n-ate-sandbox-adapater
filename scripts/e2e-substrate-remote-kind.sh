@@ -35,11 +35,9 @@ export KUBECONFIG="$work/kubeconfig"
 if $local_run; then
 	export KIND_CLUSTER=n8n-ate-helm
 	api_port=18081
-	image_path=n8n-helm
 	worker_count=${ATE_WORKER_COUNT:-3}
 else
 	api_port=18080
-	image_path=n8n-ci
 	worker_count=1
 	export KIND_CLUSTER="n8n-remote-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 fi
@@ -47,7 +45,7 @@ fi
 	echo "ATE_WORKER_COUNT must be a positive integer" >&2
 	exit 1
 }
-export SERVICE_NS=sandbox-system ATESPACE=n8n-workspaces ACTOR_TEMPLATE=ci-golden-rootfs ATE_WORKLOAD=ci-n8n-workspaces
+export SERVICE_NS=sandbox-system ATESPACE=n8n-workspaces ACTOR_TEMPLATE=n8n-golden-rootfs ATE_WORKLOAD=n8n-workspaces
 export ATE_API_ENDPOINT=api.ate-system.svc:443 ATE_TOKEN_AUDIENCE=api.ate-system.svc
 export ROUTER_ORIGIN=https://atenet-router.ate-system.svc:443
 runner_count=1
@@ -183,7 +181,7 @@ envsubst <docs/examples/kind/substrate/access-policy.yaml | ate create access-po
 echo '::endgroup::'
 
 echo '::group::Build the workspace image and create Sandbox Service secrets'
-image="localhost:5001/$image_path/workspace:smoke"
+image="localhost:5001/n8n-helm/workspace:smoke"
 docker build -f Dockerfile.workspace -t "$image" .
 docker push "$image"
 export SANDBOX_IMAGE
