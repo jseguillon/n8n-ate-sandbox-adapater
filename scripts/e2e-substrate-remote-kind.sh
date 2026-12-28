@@ -207,7 +207,7 @@ docker build -f Dockerfile.workspace -t "$image" .
 docker push "$image"
 export SANDBOX_IMAGE
 SANDBOX_IMAGE="$image@$(crane digest "$image")"
-bash scripts/install-kind-certificates.sh
+bash scripts/bootstrap-substrate-remote-kind.sh --certificates-only
 api_key=$(openssl rand -hex 32)
 runner_key=$(openssl rand -hex 32)
 registration=$(openssl rand -hex 32)

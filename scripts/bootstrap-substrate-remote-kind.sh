@@ -14,6 +14,27 @@ ate_images=ghcr.io/agent-substrate/substrate
 k() { kubectl --kubeconfig "$KUBECONFIG" --context "$context" "$@"; }
 ate() { "$work/kubectl-ate" --kubeconfig "$KUBECONFIG" --context "$context" "$@"; }
 
+install_certificates() {
+	local resources=(issuer/sandbox-ca)
+	helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager \
+		--version v1.22.0 --kube-context "$context" --namespace cert-manager --create-namespace \
+		--set crds.enabled=true --wait --timeout 5m
+
+	k -n "$SERVICE_NS" apply -f "$assets/kind-certificates.yaml"
+	# The Helm adapter uses the projected ATE Service DNS certificate.
+	if [[ ${deploy_mode:-manifest} == manifest ]]; then
+		envsubst <"$assets/adapter-certificate.yaml" | k -n "$SERVICE_NS" apply -f -
+		resources+=(certificate/substrate-remote-adapter)
+	fi
+	k -n "$SERVICE_NS" wait --for=condition=Ready --timeout=180s "${resources[@]}"
+}
+
+# The end-to-end test provisions its own workers and API.
+if [[ ${1:-} == --certificates-only ]]; then
+	install_certificates
+	exit 0
+fi
+
 for tool in helm make git go openssl crane python3; do
 	command -v "$tool" >/dev/null || {
 		printf 'Missing tool for Kind setup: %s\n' "$tool" >&2
@@ -118,7 +139,7 @@ if ! ate --preview get actor-template "$ACTOR_TEMPLATE" --atespace "$ATESPACE" >
 	envsubst <"$assets/actor-template.yaml" | ate --preview create actor-template --filename -
 fi
 
-bash scripts/install-kind-certificates.sh
+install_certificates
 required_secrets=(substrate-remote-auth substrate-remote-api-env)
 existing_secrets=$(k -n "$SERVICE_NS" get secret "${required_secrets[@]}" --ignore-not-found -o name)
 if [[ $(printf '%s\n' "$existing_secrets" | grep -c '^secret/' || true) != "${#required_secrets[@]}" ]]; then
