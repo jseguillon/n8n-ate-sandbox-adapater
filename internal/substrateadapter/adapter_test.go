@@ -15,6 +15,7 @@ type memoryControl struct {
 	ate.ControlClient
 	template *ate.ActorTemplate
 	actor    *ate.Actor
+	others   []*ate.Actor
 	policy   *ate.EgressPolicy
 	creates  int
 }
@@ -23,6 +24,11 @@ func (m *memoryControl) GetActorTemplate(context.Context, *ate.GetActorTemplateR
 	return m.template, nil
 }
 func (m *memoryControl) GetActor(_ context.Context, request *ate.GetActorRequest, _ ...grpc.CallOption) (*ate.Actor, error) {
+	for _, actor := range m.others {
+		if actor.Metadata.Name == request.GetActor().GetName() {
+			return actor, nil
+		}
+	}
 	if m.actor == nil || m.actor.Metadata.Name != request.GetActor().GetName() {
 		return nil, status.Error(codes.NotFound, "absent")
 	}
@@ -31,7 +37,7 @@ func (m *memoryControl) GetActor(_ context.Context, request *ate.GetActorRequest
 func (m *memoryControl) CreateActor(_ context.Context, request *ate.CreateActorRequest, _ ...grpc.CallOption) (*ate.Actor, error) {
 	m.creates++
 	m.actor = request.GetActor()
-	m.actor.Metadata.Uid = "create-uid"
+	m.actor.Metadata.Uid = "uid-" + m.actor.Metadata.Name
 	m.actor.Status = &ate.ActorStatus{}
 	return m.actor, nil
 }
@@ -64,6 +70,7 @@ func (m *memoryControl) ListActors(context.Context, *ate.ListActorsRequest, ...g
 	if m.actor != nil {
 		result.Actors = []*ate.Actor{m.actor}
 	}
+	result.Actors = append(result.Actors, m.others...)
 	return result, nil
 }
 func (m *memoryControl) DeleteActor(_ context.Context, request *ate.DeleteActorRequest, _ ...grpc.CallOption) (*ate.Actor, error) {
@@ -75,7 +82,8 @@ func (m *memoryControl) DeleteActor(_ context.Context, request *ate.DeleteActorR
 	return before, nil
 }
 
-func TestWorkspaceLifecycle(t *testing.T) {
+func newTestWorkspace(t *testing.T) (*Server, *memoryControl, *pb.CreateSandboxRequest) {
+	t.Helper()
 	ctx := t.Context()
 	digest := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	registry := "registry.example/n8n"
@@ -85,7 +93,7 @@ func TestWorkspaceLifecycle(t *testing.T) {
 		SnapshotConfig: &ate.SnapshotConfig{PreferredFidelity: ate.SnapshotFidelity_SNAPSHOT_FIDELITY_ROOTFS, GoldenSnapshotConfig: &ate.GoldenSnapshotConfig{Mode: ate.GoldenSnapshotMode_GOLDEN_SNAPSHOT_MODE_DISABLED}},
 		Resources:      &ate.ResourceRequirements{Limits: &ate.Resources{CpuMillicores: 1000, MemoryBytes: 536870912}},
 	}}
-	adapter, err := New(fake, "n8n", "template", "runner", "https://router.example:8444", 2)
+	adapter, err := New(fake, "n8n", "template", "https://router.example:8444", 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,6 +116,14 @@ func TestWorkspaceLifecycle(t *testing.T) {
 	id := "f11d5c09-c059-4471-97b2-d8dc22c29861"
 	request := &pb.CreateSandboxRequest{SandboxId: id, Kind: pb.SandboxKind_SANDBOX_KIND_WORKSPACE, Egress: pb.Egress_EGRESS_PUBLIC,
 		Labels: map[string]string{"runner_id": "runner"}, Image: &pb.Image{Reference: registry, Digest: digest}, Resources: &pb.Resources{CpuPercent: 100, MemoryBytes: 536870912}}
+	return adapter, fake, request
+}
+
+func TestWorkspaceLifecycle(t *testing.T) {
+	ctx := t.Context()
+	adapter, fake, request := newTestWorkspace(t)
+	id := request.SandboxId
+	var err error
 	request.BlockedCidrs = []string{"1.2.3.4/32"}
 	if _, err = adapter.CreateSandbox(ctx, request); status.Code(err) != codes.InvalidArgument || fake.creates != 0 {
 		t.Fatalf("unknown blocked CIDR accepted: %v", err)
@@ -182,7 +198,7 @@ func TestWorkspaceLifecycle(t *testing.T) {
 }
 
 func TestTemplateMigration(t *testing.T) {
-	adapter, err := New(&memoryControl{}, "n8n", "golden", "runner", "https://router.example", 2)
+	adapter, err := New(&memoryControl{}, "n8n", "golden", "https://router.example", 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,5 +216,112 @@ func TestTemplateMigration(t *testing.T) {
 	actor.ActorTemplate.Name = "unrelated"
 	if adapter.owns(actor) {
 		t.Fatal("accepted unrelated template")
+	}
+}
+
+func TestSharedRunners(t *testing.T) {
+	ctx := t.Context()
+	adapter, fake, request := newTestWorkspace(t)
+	request.Egress = pb.Egress_EGRESS_NONE
+	id := request.SandboxId
+	request.Labels = map[string]string{"runner_id": "runner-0", "project": "alpha"}
+	if _, err := adapter.CreateSandbox(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	first := fake.actor
+	if first.Metadata.Name != actorPrefix("n8n", "template")+id {
+		t.Fatal("unexpected Actor name")
+	}
+	request.Labels = map[string]string{"runner_id": "runner-1"}
+	if _, err := adapter.CreateSandbox(ctx, request); err != nil || fake.creates != 1 {
+		t.Fatalf("cross-runner retry: %v", err)
+	}
+	fake.others = []*ate.Actor{first}
+	fake.actor = nil
+	request.SandboxId = "1d28980f-490a-400a-a124-b51bd964dc14"
+	if _, err := adapter.CreateSandbox(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		filter map[string]string
+		count  int
+		id     string
+	}{
+		{nil, 2, ""},
+		{map[string]string{"runner_id": "runner-0", "project": "alpha"}, 1, id},
+		{map[string]string{"runner_id": "runner-1"}, 1, request.SandboxId},
+		{map[string]string{"runner_id": "runner-1", "project": "alpha"}, 0, ""},
+		{map[string]string{"runner_id": "runner-2"}, 0, ""},
+	} {
+		list, err := adapter.ListSandboxes(ctx, &pb.ListSandboxesRequest{Labels: test.filter})
+		if err != nil || len(list.GetSandboxes()) != test.count {
+			t.Fatalf("filter %v: %v %v", test.filter, list, err)
+		}
+		if test.count == 1 && list.Sandboxes[0].SandboxId != test.id {
+			t.Fatal("wrong owner")
+		}
+	}
+	request.SandboxId = "54a1f95a-411a-45b0-a470-f303eb64b85b"
+	if _, err := adapter.CreateSandbox(ctx, request); status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("shared capacity: %v", err)
+	}
+}
+
+func TestConcurrentRunners(t *testing.T) {
+	adapter, _, request := newTestWorkspace(t)
+	adapter.capacity = 1
+	request.Egress = pb.Egress_EGRESS_NONE
+	results := make(chan error, 2)
+	for index, id := range []string{request.SandboxId, "1d28980f-490a-400a-a124-b51bd964dc14"} {
+		create := &pb.CreateSandboxRequest{SandboxId: id, Kind: request.Kind, Egress: request.Egress, Image: request.Image, Resources: request.Resources, Labels: map[string]string{"runner_id": []string{"one", "two"}[index]}}
+		go func() { _, err := adapter.CreateSandbox(t.Context(), create); results <- err }()
+	}
+	counts := map[codes.Code]int{}
+	for range 2 {
+		counts[status.Code(<-results)]++
+	}
+	if counts[codes.OK] != 1 || counts[codes.ResourceExhausted] != 1 {
+		t.Fatal(counts)
+	}
+}
+
+func TestUUIDAfterAdapterRestart(t *testing.T) {
+	ctx := t.Context()
+	adapter, fake, request := newTestWorkspace(t)
+	request.Egress = pb.Egress_EGRESS_NONE
+	original, err := adapter.CreateSandbox(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := New(fake, adapter.space, adapter.template, adapter.router, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := request.SandboxId
+	if _, err = restarted.StopSandbox(ctx, &pb.StopSandboxRequest{SandboxId: id}); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := restarted.StartSandbox(ctx, &pb.StartSandboxRequest{SandboxId: id})
+	if err != nil || resumed.GetDaemonEndpoint().GetHeaders()["ate-target-actor"] != original.GetDaemonEndpoint().GetHeaders()["ate-target-actor"] {
+		t.Fatalf("resume: %v", err)
+	}
+	filtered, err := restarted.ListSandboxes(ctx, &pb.ListSandboxesRequest{Labels: request.Labels})
+	if err != nil || len(filtered.GetSandboxes()) != 0 {
+		t.Fatal("unexpected filtered result", filtered, err)
+	}
+	all, err := restarted.ListSandboxes(ctx, &pb.ListSandboxesRequest{})
+	if err != nil || len(all.GetSandboxes()) != 1 || all.Sandboxes[0].SandboxId != id {
+		t.Fatal("lost sandbox", err)
+	}
+	request.Labels = nil
+	request.SandboxId = "1d28980f-490a-400a-a124-b51bd964dc14"
+	if _, err = restarted.CreateSandbox(ctx, request); status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("capacity after restart: %v", err)
+	}
+	if _, err = restarted.DeleteSandbox(ctx, &pb.DeleteSandboxRequest{SandboxId: id}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = restarted.CreateSandbox(ctx, request); err != nil {
+		t.Fatalf("create without labels: %v", err)
 	}
 }

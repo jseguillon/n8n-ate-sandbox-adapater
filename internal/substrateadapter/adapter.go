@@ -23,25 +23,31 @@ import (
 
 var label = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
-// Server is a single-runner adapter backed by a dedicated ActorTemplate.
+// Server is a shared adapter backed by a dedicated ActorTemplate.
 type Server struct {
 	pb.UnimplementedRemoteRuntimeServer
-	control                                                     ate.ControlClient
-	space, template, previousTemplate, runnerID, prefix, router string
-	capacity                                                    int32
-	mutations                                                   sync.Mutex
+	control                                           ate.ControlClient
+	space, template, previousTemplate, prefix, router string
+	capacity                                          int32
+	mutations                                         sync.Mutex
+	labelsMu                                          sync.RWMutex
+	labelsByUID                                       map[string]map[string]string
 }
 
-// New binds a server to one runner and one template.
-func New(control ate.ControlClient, space, template, runnerID, router string, capacity int32) (*Server, error) {
+// New binds a server to one Atespace and template.
+func New(control ate.ControlClient, space, template, router string, capacity int32) (*Server, error) {
 	endpoint, err := url.Parse(router)
-	if !label.MatchString(space) || !label.MatchString(template) || runnerID == "" || capacity < 1 ||
+	if !label.MatchString(space) || !label.MatchString(template) || capacity < 1 ||
 		err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.User != nil ||
 		(endpoint.Path != "" && endpoint.Path != "/") || endpoint.RawQuery != "" || endpoint.Fragment != "" {
-		return nil, fmt.Errorf("invalid Atespace, template, runner ID, router origin or capacity")
+		return nil, fmt.Errorf("invalid Atespace, template, router origin or capacity")
 	}
-	prefix := actorPrefix(space, template, runnerID)
-	return &Server{control: control, space: space, template: template, runnerID: runnerID, prefix: prefix, router: strings.TrimSuffix(router, "/"), capacity: capacity}, nil
+	prefix := actorPrefix(space, template)
+	return &Server{
+		control: control, space: space, template: template, prefix: prefix,
+		router: strings.TrimSuffix(router, "/"), capacity: capacity,
+		labelsByUID: make(map[string]map[string]string),
+	}, nil
 }
 
 // MigrateTemplate keeps the original Actor names during a template change.
@@ -51,12 +57,12 @@ func (s *Server) MigrateTemplate(previous string) error {
 		return errors.New("invalid previous ActorTemplate")
 	}
 	s.previousTemplate = previous
-	s.prefix = actorPrefix(s.space, previous, s.runnerID)
+	s.prefix = actorPrefix(s.space, previous)
 	return nil
 }
 
-func actorPrefix(space, template, runnerID string) string {
-	return fmt.Sprintf("nr-%x-", sha256.Sum256([]byte(space+"/"+template+"/"+runnerID)))[:19] + "-"
+func actorPrefix(space, template string) string {
+	return fmt.Sprintf("nr-%x-", sha256.Sum256([]byte(space+"/"+template)))[:19] + "-"
 }
 
 func (s *Server) templateRef() *ate.ObjectRef {
@@ -135,8 +141,8 @@ func checkTemplate(template *ate.ActorTemplate) error {
 }
 func (s *Server) validateRequest(request *pb.CreateSandboxRequest, template *ate.ActorTemplate) error {
 	if request.GetKind() != pb.SandboxKind_SANDBOX_KIND_WORKSPACE ||
-		len(request.GetVolumes()) != 0 || len(request.GetLabels()) != 1 || request.GetLabels()["runner_id"] != s.runnerID {
-		return status.Error(codes.InvalidArgument, "expected a workspace from the configured runner without volumes")
+		len(request.GetVolumes()) != 0 {
+		return status.Error(codes.InvalidArgument, "expected a workspace without volumes")
 	}
 	if err := validateEgress(request); err != nil {
 		return err
@@ -218,6 +224,15 @@ func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxReq
 		actor, err = s.control.CreateActor(ctx, &ate.CreateActorRequest{Actor: &ate.Actor{
 			Metadata: &ate.ResourceMetadata{Atespace: s.space, Name: ref.GetName()}, ActorTemplate: s.templateRef(),
 		}})
+		if err == nil {
+			uid := actor.GetMetadata().GetUid()
+			if uid == "" {
+				return nil, status.Error(codes.FailedPrecondition, "Actor UID is missing")
+			}
+			s.labelsMu.Lock()
+			s.labelsByUID[uid] = maps.Clone(request.GetLabels())
+			s.labelsMu.Unlock()
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -363,18 +378,15 @@ func (s *Server) DeleteSandbox(ctx context.Context, request *pb.DeleteSandboxReq
 	if err != nil && status.Code(err) != codes.NotFound {
 		return nil, err
 	}
+	s.labelsMu.Lock()
+	delete(s.labelsByUID, uid)
+	s.labelsMu.Unlock()
 	return &pb.DeleteSandboxResponse{}, nil
 }
 
 // ListSandboxes returns only Actors owned by this adapter, including stopped ones.
 func (s *Server) ListSandboxes(ctx context.Context, request *pb.ListSandboxesRequest) (*pb.ListSandboxesResponse, error) {
-	labels := map[string]string{"runner_id": s.runnerID}
 	result := &pb.ListSandboxesResponse{}
-	for key, value := range request.GetLabels() {
-		if actual, ok := labels[key]; !ok || actual != value {
-			return result, nil
-		}
-	}
 	query := &ate.ListActorsRequest{Atespace: s.space, Options: &ate.ListOptions{PageSize: 100}}
 	for {
 		page, err := s.control.ListActors(ctx, query)
@@ -383,6 +395,14 @@ func (s *Server) ListSandboxes(ctx context.Context, request *pb.ListSandboxesReq
 		}
 		for _, actor := range page.GetActors() {
 			if !s.owns(actor) {
+				continue
+			}
+			// ATE has no Actor labels. Never infer an unknown owner from the
+			// caller's filter: the runner deletes its listed sandboxes on startup.
+			s.labelsMu.RLock()
+			labels := s.labelsByUID[actor.GetMetadata().GetUid()]
+			s.labelsMu.RUnlock()
+			if !matches(labels, request.GetLabels()) {
 				continue
 			}
 			state, stateErr := actorState(actor)
@@ -398,4 +418,12 @@ func (s *Server) ListSandboxes(ctx context.Context, request *pb.ListSandboxesReq
 			return result, nil
 		}
 	}
+}
+func matches(labels, filter map[string]string) bool {
+	for key, value := range filter {
+		if actual, ok := labels[key]; !ok || actual != value {
+			return false
+		}
+	}
+	return true
 }
