@@ -14,21 +14,6 @@ ate_images=ghcr.io/agent-substrate/substrate
 k() { kubectl --kubeconfig "$KUBECONFIG" --context "$context" "$@"; }
 ate() { "$work/kubectl-ate" --kubeconfig "$KUBECONFIG" --context "$context" "$@"; }
 
-install_certificates() {
-	helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager \
-		--version v1.22.0 --kube-context "$context" --namespace cert-manager --create-namespace \
-		--set crds.enabled=true --wait --timeout 5m
-
-	k -n "$SERVICE_NS" apply -f "$assets/kind-certificates.yaml"
-	k -n "$SERVICE_NS" wait --for=condition=Ready --timeout=180s issuer/sandbox-ca
-}
-
-# The end-to-end test provisions its own workers and API.
-if [[ ${1:-} == --certificates-only ]]; then
-	install_certificates
-	exit 0
-fi
-
 for tool in helm make git go openssl crane python3; do
 	command -v "$tool" >/dev/null || {
 		printf 'Missing tool for Kind setup: %s\n' "$tool" >&2
@@ -133,7 +118,6 @@ if ! ate --preview get actor-template "$ACTOR_TEMPLATE" --atespace "$ATESPACE" >
 	envsubst <"$assets/actor-template.yaml" | ate --preview create actor-template --filename -
 fi
 
-install_certificates
 required_secrets=(substrate-remote-auth substrate-remote-api-env)
 existing_secrets=$(k -n "$SERVICE_NS" get secret "${required_secrets[@]}" --ignore-not-found -o name)
 if [[ $(printf '%s\n' "$existing_secrets" | grep -c '^secret/' || true) != "${#required_secrets[@]}" ]]; then
@@ -155,10 +139,6 @@ ENV
 	install_secret substrate-remote-auth --from-file=token="$work/adapter-token"
 	install_secret substrate-remote-api-env --from-env-file="$work/api.env"
 fi
-
-envsubst <"$assets/sandbox-service-values.yaml" >"$work/service-values.yaml"
-helm upgrade --install sandbox oci://ghcr.io/n8n-io/n8n-sandbox-service/n8n-sandbox-service --version 0.19.11 --kube-context "$context" -n "$SERVICE_NS" \
-	-f "$work/service-values.yaml" --wait --timeout 3m
 
 worker_ready() {
 	local workers

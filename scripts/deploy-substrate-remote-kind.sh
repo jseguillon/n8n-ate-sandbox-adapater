@@ -31,7 +31,7 @@ cd "$root"
 
 export SERVICE_NS ATESPACE ACTOR_TEMPLATE ATE_WORKLOAD SANDBOX_IMAGE ROUTER_ORIGIN
 export ATE_API_ENDPOINT ATE_TOKEN_AUDIENCE RUNNER_ID ADAPTER_IMAGE
-for tool in kubectl docker envsubst make; do
+for tool in kubectl helm docker envsubst make; do
 	command -v "$tool" >/dev/null || {
 		echo "Missing required tool: $tool" >&2
 		exit 1
@@ -80,7 +80,19 @@ case "$namespace" in
 		bash scripts/bootstrap-substrate-remote-kind.sh
 	;;
 esac
-"${kubectl_cmd[@]}" -n "$SERVICE_NS" get secret substrate-remote-auth -o name >/dev/null
+sandbox=("${kubectl_cmd[@]}" -n "$SERVICE_NS")
+"${sandbox[@]}" get secret substrate-remote-auth substrate-remote-api-env -o name >/dev/null
+
+helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager \
+	--version v1.22.0 --kubeconfig "$kubeconfig" --kube-context "kind-$KIND_CLUSTER" \
+	--namespace cert-manager --create-namespace --set crds.enabled=true --wait --timeout 5m
+"${sandbox[@]}" apply -f "$assets/kind-certificates.yaml"
+"${sandbox[@]}" wait --for=condition=Ready --timeout=180s issuer/sandbox-ca
+
+envsubst <"$assets/sandbox-service-values.yaml" >"$kubeconfig_dir/service-values.yaml"
+helm upgrade --install sandbox oci://ghcr.io/n8n-io/n8n-sandbox-service/n8n-sandbox-service \
+	--version 0.19.11 --kubeconfig "$kubeconfig" --kube-context "kind-$KIND_CLUSTER" \
+	--namespace "$SERVICE_NS" -f "$kubeconfig_dir/service-values.yaml" --wait --timeout 3m
 
 KUBECONFIG="$kubeconfig" KIND_CLUSTER="$KIND_CLUSTER" python3 scripts/configure-egress.py
 make substrate-adapter-image ADAPTER_IMAGE="$ADAPTER_IMAGE"
@@ -95,8 +107,7 @@ helm upgrade --install substrate-remote-adapter charts/substrate-adapter \
 	--wait --timeout 3m
 "${kubectl_cmd[@]}" -n "$SERVICE_NS" rollout status deployment/substrate-remote-adapter --timeout=120s
 
-runner=("${kubectl_cmd[@]}" -n "$SERVICE_NS")
-"${runner[@]}" apply -f "$assets/runner-service-account.yaml"
-"${runner[@]}" patch statefulset sandbox-sysbox-runner --type=strategic --patch-file "$assets/runner-patch.yaml"
-"${runner[@]}" scale statefulset sandbox-sysbox-runner --current-replicas=0 --replicas=1
-"${runner[@]}" rollout status statefulset/sandbox-sysbox-runner --timeout=180s
+"${sandbox[@]}" apply -f "$assets/runner-service-account.yaml"
+"${sandbox[@]}" patch statefulset sandbox-sysbox-runner --type=strategic --patch-file "$assets/runner-patch.yaml"
+"${sandbox[@]}" scale statefulset sandbox-sysbox-runner --current-replicas=0 --replicas=1
+"${sandbox[@]}" rollout status statefulset/sandbox-sysbox-runner --timeout=180s

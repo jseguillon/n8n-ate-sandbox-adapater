@@ -133,7 +133,6 @@ wait_for() {
 	done
 }
 
-assets=docs/examples/substrate-remote
 kind_clusters=$(kind get clusters)
 if grep -Fxq -- "$KIND_CLUSTER" <<<"$kind_clusters"; then
 	echo "Kind cluster $KIND_CLUSTER already exists. Use a fresh cluster." >&2
@@ -193,13 +192,12 @@ ate create atespace "$ATESPACE"
 envsubst <docs/examples/substrate-remote/access-policy.yaml | ate create access-policy --atespace "$ATESPACE" --filename -
 echo '::endgroup::'
 
-echo '::group::Build the workspace image and deploy the sandbox API'
+echo '::group::Build the workspace image and create Sandbox Service secrets'
 image="localhost:5001/$image_path/workspace:smoke"
 docker build -f Dockerfile.workspace -t "$image" .
 docker push "$image"
 export SANDBOX_IMAGE
 SANDBOX_IMAGE="$image@$(crane digest "$image")"
-bash scripts/bootstrap-substrate-remote-kind.sh --certificates-only
 api_key=$(openssl rand -hex 32)
 runner_key=$(openssl rand -hex 32)
 registration=$(openssl rand -hex 32)
@@ -210,13 +208,7 @@ SANDBOX_API_KEYS=$api_key
 SANDBOX_API_RUNNER_API_KEY=$runner_key
 SANDBOX_API_RUNNER_REGISTRATION_TOKEN=$registration
 ENV
-k -n "$SERVICE_NS" create secret generic api-ci-env --from-env-file="$work/api.env"
-envsubst <"$assets/sandbox-service-values.yaml" >"$work/service-values.yaml"
-helm upgrade --install sandbox oci://ghcr.io/n8n-io/n8n-sandbox-service/n8n-sandbox-service --version 0.19.11 --kube-context "$context" -n "$SERVICE_NS" \
-	-f "$work/service-values.yaml" --set auth.existingSecret=api-ci-env \
-	--set-string api.config.idleStopAfter=18s,api.config.idleSweepInterval=2s \
-	--set-string 'api.extraEnv[0].name=SANDBOX_API_ACTIVITY_WRITE_INTERVAL,api.extraEnv[0].value=1s' \
-	--wait --timeout 3m
+k -n "$SERVICE_NS" create secret generic substrate-remote-api-env --from-env-file="$work/api.env"
 echo '::endgroup::'
 
 worker_ready() {

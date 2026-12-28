@@ -18,6 +18,11 @@ tls:
       kind: Issuer
 
 api:
+  config:
+    idleStopAfter: 18s
+    idleSweepInterval: 2s
+  extraEnv:
+    - {name: SANDBOX_API_ACTIVITY_WRITE_INTERVAL, value: "1s"}
   persistence:
     enabled: false
 

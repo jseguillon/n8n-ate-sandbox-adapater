@@ -22,4 +22,4 @@ spec:
             - {name: N8N_SANDBOX_SERVICE_URL, value: "http://sandbox-api:8080"}
             - name: N8N_SANDBOX_SERVICE_API_KEY
               valueFrom:
-                secretKeyRef: {name: api-ci-env, key: SANDBOX_API_KEYS}
+                secretKeyRef: {name: substrate-remote-api-env, key: SANDBOX_API_KEYS}
