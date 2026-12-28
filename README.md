@@ -60,7 +60,7 @@ make test
 
 The Kind installer creates `n8n-ate-helm` and installs the API and remote runner with the [official Sandbox Service chart 0.19.11](https://github.com/n8n-io/n8n-sandbox-service/tree/service/v1.20.0/charts/n8n-sandbox-service). The chart requests all four API and runner certificates from the [Kind cert-manager issuer](docs/examples/kind/certs/sandbox-ca.yaml). The adapter chart uses the ATE projected Service DNS certificate.
 
-The [values](docs/examples/kind/n8n-sandbox-service/values.yaml) select the official remote runner image, disable Sysbox scheduling and runtime settings, and project the ATE credentials. The chart names the StatefulSet `sandbox-sysbox-runner`. The registration test checks the pod name `sandbox-sysbox-runner-0`. Actor names use the Atespace, template and sandbox UUID.
+The [values](docs/examples/kind/n8n-sandbox-service/values.yaml) select the official remote runner image, disable Sysbox scheduling and runtime settings, and project the ATE credentials. The chart names the StatefulSet `sandbox-sysbox-runner`. The registration test checks the number of healthy runners. Actor names use the Atespace, template and sandbox UUID.
 
 Chart 0.19.11 lacks runner ServiceAccount and security context values. The installer starts with zero runner replicas, creates the [ServiceAccount](docs/examples/kind/n8n-sandbox-service/runner-service-account.yaml) authorized by ATE, applies [runner-patch.yaml](docs/examples/kind/n8n-sandbox-service/runner-patch.yaml) with `kubectl patch`, then scales to one. The patch and scale are outside Helm. Recheck both before upgrading a live release. Restarting a runner can delete workspaces.
 

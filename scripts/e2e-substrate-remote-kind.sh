@@ -50,7 +50,8 @@ fi
 export SERVICE_NS=sandbox-system ATESPACE=ci-workspaces ACTOR_TEMPLATE=ci-golden-rootfs ATE_WORKLOAD=ci-n8n-workspaces
 export ATE_API_ENDPOINT=api.ate-system.svc:443 ATE_TOKEN_AUDIENCE=api.ate-system.svc
 export ROUTER_ORIGIN=https://atenet-router.ate-system.svc:443
-runner_id=sandbox-sysbox-runner-0
+runner_count=1
+if ! $local_run; then runner_count=2; fi
 ate_version=v1.0.1
 ate_images=ghcr.io/agent-substrate/substrate
 worker_ns=sandbox-workers
@@ -228,6 +229,9 @@ openssl rand -hex 32 | tr -d '\n' | kubectl --context "$context" -n "$SERVICE_NS
 helm install n8n oci://ghcr.io/n8n-io/n8n-helm-chart/n8n --version 2.1.0 \
 	--kube-context "$context" --namespace "$SERVICE_NS" \
 	-f docs/examples/kind/n8n/values.yaml --wait --timeout 5m
+if ((runner_count > 1)); then
+	kubectl --context "$context" -n "$SERVICE_NS" scale statefulset sandbox-sysbox-runner --replicas="$runner_count"
+fi
 k -n "$SERVICE_NS" port-forward --address 127.0.0.1 service/sandbox-api "$api_port:8080" >"$work/port-forward.log" 2>&1 &
 forward_pid=$!
 api_url=http://127.0.0.1:$api_port
@@ -235,7 +239,7 @@ printf 'X-Api-Key: %s\n' "$api_key" >"$work/api-header"
 api() { curl --noproxy '*' -fsS --max-time 180 -H @"$work/api-header" "$@"; }
 runner_ready() {
 	api "$api_url/admin/runners" 2>/dev/null |
-		jq -e --arg runner "$runner_id" 'any(.runners[]?; .id == $runner and .healthy and (.cordoned | not))' >/dev/null
+		jq -e --argjson count "$runner_count" '[.runners[]? | select(.healthy and (.cordoned | not))] | length == $count' >/dev/null
 }
 wait_for 'remote runner registration' 100 runner_ready
 
@@ -270,8 +274,14 @@ create() {
 		}
 }
 # The n8n Assistant asks for public egress even for local commands.
+# Wait for the first heartbeat so the API selects the less loaded runner.
+used_runners() {
+	api "$api_url/admin/runners" | jq -e --argjson count "$1" '[.runners[]? | select(.capacity_used == 1)] | length == $count' >/dev/null
+}
 left=$(create left none)
+if ((runner_count > 1)); then wait_for 'first runner reports one sandbox' 45 used_runners 1; fi
 right=$(create right public)
+if ((runner_count > 1)); then wait_for 'one sandbox per runner' 45 used_runners 2; fi
 [[ $left != "$right" ]] || {
 	echo '::error::Expected distinct workspace IDs'
 	exit 1
