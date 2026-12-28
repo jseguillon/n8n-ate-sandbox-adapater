@@ -72,7 +72,6 @@ fi
 
 export KIND_CLUSTER KUBECONFIG="$kubeconfig"
 context="kind-$KIND_CLUSTER"
-assets=docs/examples/substrate-remote
 namespace=$(kubectl --context "$context" get namespace --ignore-not-found "$SERVICE_NS" \
 	-o 'go-template={{.metadata.name}}{{with index .metadata.labels "n8n.io/substrate-remote-setup"}} {{.}}{{end}}')
 case "$namespace" in
@@ -85,10 +84,10 @@ kubectl --context "$context" -n "$SERVICE_NS" get secret substrate-remote-auth s
 helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager \
 	--version v1.22.0 --kube-context "$context" \
 	--namespace cert-manager --create-namespace --set crds.enabled=true --wait --timeout 5m
-kubectl --context "$context" -n "$SERVICE_NS" apply -f "$assets/kind-certificates.yaml"
+kubectl --context "$context" -n "$SERVICE_NS" apply -f "docs/examples/kind/certs/sandbox-ca.yaml"
 kubectl --context "$context" -n "$SERVICE_NS" wait --for=condition=Ready --timeout=180s issuer/sandbox-ca
 
-envsubst <"$assets/n8n-sandbox-service-values.yaml" >"$kubeconfig_dir/service-values.yaml"
+envsubst <"docs/examples/kind/n8n-sandbox-service/values.yaml" >"$kubeconfig_dir/service-values.yaml"
 helm upgrade --install sandbox oci://ghcr.io/n8n-io/n8n-sandbox-service/n8n-sandbox-service \
 	--version 0.19.11 --kube-context "$context" \
 	--namespace "$SERVICE_NS" -f "$kubeconfig_dir/service-values.yaml" --wait --timeout 3m
@@ -106,8 +105,8 @@ helm upgrade --install substrate-remote-adapter charts/substrate-adapter \
 	--wait --timeout 3m
 kubectl --context "$context" -n "$SERVICE_NS" rollout status deployment/substrate-remote-adapter --timeout=120s
 
-kubectl --context "$context" -n "$SERVICE_NS" apply -f "$assets/runner-service-account.yaml"
+kubectl --context "$context" -n "$SERVICE_NS" apply -f "docs/examples/kind/n8n-sandbox-service/runner-service-account.yaml"
 kubectl --context "$context" -n "$SERVICE_NS" patch statefulset sandbox-sysbox-runner \
-	--type=strategic --patch-file "$assets/runner-patch.yaml"
+	--type=strategic --patch-file "docs/examples/kind/n8n-sandbox-service/runner-patch.yaml"
 kubectl --context "$context" -n "$SERVICE_NS" scale statefulset sandbox-sysbox-runner --current-replicas=0 --replicas=1
 kubectl --context "$context" -n "$SERVICE_NS" rollout status statefulset/sandbox-sysbox-runner --timeout=180s

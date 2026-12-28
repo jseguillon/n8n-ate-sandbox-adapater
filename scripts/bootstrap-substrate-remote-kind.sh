@@ -5,7 +5,6 @@ umask 077
 
 context="kind-${KIND_CLUSTER:?}"
 : "${KUBECONFIG:?Use the kubeconfig from the Kind deploy script}"
-assets=docs/examples/substrate-remote
 worker_ns=sandbox-workers
 setup_label=n8n.io/substrate-remote-setup
 ate_version=v1.0.1
@@ -91,31 +90,21 @@ worker_pool=$(k -n "$worker_ns" get workerpool "$ATE_WORKLOAD" --ignore-not-foun
 if [[ -z $worker_pool ]]; then
 	worker_image="$ate_images/ateworker-gvisor:$ate_version"
 	worker_digest=$(docker buildx imagetools inspect --raw "$worker_image" | sha256sum | cut -d" " -f1)
-	k -n "$worker_ns" create -f - <<YAML
-apiVersion: ate.dev/v1
-kind: WorkerPool
-metadata:
-  name: "$ATE_WORKLOAD"
-  labels: {workload: "$ATE_WORKLOAD"}
-spec:
-  replicas: 1
-  workerImage: "$worker_image@sha256:$worker_digest"
-  sandboxClasses: [{name: gvisor}]
-  template:
-    resources:
-      requests: {cpu: "1", memory: 4Gi}
-      limits: {cpu: "4", memory: 4Gi}
-YAML
+	export WORKER_IMAGE="$worker_image@sha256:$worker_digest"
+	export WORKER_REPLICAS=1 WORKER_CPU_LIMIT=4
+	export WORKER_NODE_SELECTOR='{}'
+	envsubst <docs/examples/kind/substrate/worker-pool.yaml |
+		kubectl --context "$context" -n "$worker_ns" create -f -
 fi
 if ! ate get atespace "$ATESPACE" >/dev/null 2>&1; then
 	ate create atespace "$ATESPACE"
 fi
 policy=$(ate get access-policy --atespace "$ATESPACE" -o json)
 if [[ -z $policy ]]; then
-	envsubst <"$assets/access-policy.yaml" | ate create access-policy --atespace "$ATESPACE" --filename -
+	envsubst <"docs/examples/kind/substrate/access-policy.yaml" | ate create access-policy --atespace "$ATESPACE" --filename -
 fi
 if ! ate --preview get actor-template "$ACTOR_TEMPLATE" --atespace "$ATESPACE" >/dev/null 2>&1; then
-	envsubst <"$assets/actor-template.yaml" | ate --preview create actor-template --filename -
+	envsubst <"docs/examples/kind/substrate/actor-template.yaml" | ate --preview create actor-template --filename -
 fi
 
 required_secrets=(substrate-remote-auth substrate-remote-api-env)

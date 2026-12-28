@@ -170,26 +170,15 @@ kubectl --context "$context" create namespace "$SERVICE_NS"
 kubectl --context "$context" label namespace "$SERVICE_NS" ate.dev/api-access=true
 kubectl --context "$context" create namespace "$worker_ns"
 kubectl --context "$context" label namespace "$worker_ns" pod-security.kubernetes.io/enforce=privileged
-worker_digest=$(docker buildx imagetools inspect --raw "$ate_images/ateworker-gvisor:$ate_version" | sha256sum | cut -d" " -f1)
-kubectl --context "$context" -n "$worker_ns" create -f - <<YAML
-apiVersion: ate.dev/v1
-kind: WorkerPool
-metadata:
-  name: $ATE_WORKLOAD
-  labels: {workload: $ATE_WORKLOAD}
-spec:
-  replicas: $worker_count
-  workerImage: $ate_images/ateworker-gvisor:$ate_version@sha256:$worker_digest
-  sandboxClasses:
-    - {name: gvisor}
-  template:
-    nodeSelector: {kubernetes.io/arch: amd64}
-    resources:
-      requests: {cpu: "1", memory: 4Gi}
-      limits: {cpu: "3", memory: 4Gi}
-YAML
+worker_image="$ate_images/ateworker-gvisor:$ate_version"
+worker_digest=$(docker buildx imagetools inspect --raw "$worker_image" | sha256sum | cut -d" " -f1)
+export WORKER_IMAGE="$worker_image@sha256:$worker_digest"
+export WORKER_REPLICAS="$worker_count" WORKER_CPU_LIMIT=3
+export WORKER_NODE_SELECTOR='{kubernetes.io/arch: amd64}'
+envsubst <docs/examples/kind/substrate/worker-pool.yaml |
+	kubectl --context "$context" -n "$worker_ns" create -f -
 ate create atespace "$ATESPACE"
-envsubst <docs/examples/substrate-remote/access-policy.yaml | ate create access-policy --atespace "$ATESPACE" --filename -
+envsubst <docs/examples/kind/substrate/access-policy.yaml | ate create access-policy --atespace "$ATESPACE" --filename -
 echo '::endgroup::'
 
 echo '::group::Build the workspace image and create Sandbox Service secrets'
@@ -219,7 +208,7 @@ worker_ready() {
 wait_for 'gVisor worker' 240 worker_ready
 python3 scripts/configure-egress.py
 if ! ate --preview get actor-template "$ACTOR_TEMPLATE" --atespace "$ATESPACE" >/dev/null 2>&1; then
-	envsubst <docs/examples/substrate-remote/actor-template.yaml | ate --preview create actor-template --filename -
+	envsubst <docs/examples/kind/substrate/actor-template.yaml | ate --preview create actor-template --filename -
 fi
 golden_ready() {
 	local snapshot
@@ -238,7 +227,7 @@ PATH="${kind_bin%/*}:$PATH" bash scripts/deploy-substrate-remote-kind.sh --prepa
 openssl rand -hex 32 | tr -d '\n' | kubectl --context "$context" -n "$SERVICE_NS" create secret generic n8n-encryption --from-file=N8N_ENCRYPTION_KEY=/dev/stdin
 helm install n8n oci://ghcr.io/n8n-io/n8n-helm-chart/n8n --version 2.1.0 \
 	--kube-context "$context" --namespace "$SERVICE_NS" \
-	-f docs/examples/substrate-remote/n8n-values.yaml --wait --timeout 5m
+	-f docs/examples/kind/n8n/values.yaml --wait --timeout 5m
 k -n "$SERVICE_NS" port-forward --address 127.0.0.1 service/sandbox-api "$api_port:8080" >"$work/port-forward.log" 2>&1 &
 forward_pid=$!
 api_url=http://127.0.0.1:$api_port
