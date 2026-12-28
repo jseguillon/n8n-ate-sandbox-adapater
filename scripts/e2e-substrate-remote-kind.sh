@@ -72,7 +72,7 @@ cleanup() {
 		if ((code != 0)); then
 			k get pods -A -o wide || true
 			k -n "$SERVICE_NS" logs deployment/substrate-remote-adapter --tail=80 || true
-			k -n "$SERVICE_NS" logs statefulset/sandbox-sysbox-runner --tail=80 || true
+			kubectl --context "$context" -n "$SERVICE_NS" logs statefulset/sandbox-sysbox-runner --tail=80 || true
 			k -n ate-system get svc,pods -o wide || true
 		fi
 		$local_run || kind delete cluster --name "$KIND_CLUSTER" --kubeconfig "$KUBECONFIG" || true
@@ -165,13 +165,13 @@ git clone -q --depth 1 --branch "$ate_version" https://github.com/agent-substrat
 		--ingress-allowed-spiffe-ids="spiffe://cluster.local/ns/$SERVICE_NS/sa/substrate-remote-runner" \
 		--rollout-timeout 8m
 )
-k -n ate-system wait --for=condition=complete job/rustfs-bucket-init --timeout=3m
-k create namespace "$SERVICE_NS"
-k label namespace "$SERVICE_NS" ate.dev/api-access=true
-k create namespace "$worker_ns"
-k label namespace "$worker_ns" pod-security.kubernetes.io/enforce=privileged
+kubectl --context "$context" -n ate-system wait --for=condition=complete job/rustfs-bucket-init --timeout=3m
+kubectl --context "$context" create namespace "$SERVICE_NS"
+kubectl --context "$context" label namespace "$SERVICE_NS" ate.dev/api-access=true
+kubectl --context "$context" create namespace "$worker_ns"
+kubectl --context "$context" label namespace "$worker_ns" pod-security.kubernetes.io/enforce=privileged
 worker_digest=$(docker buildx imagetools inspect --raw "$ate_images/ateworker-gvisor:$ate_version" | sha256sum | cut -d" " -f1)
-k -n "$worker_ns" create -f - <<YAML
+kubectl --context "$context" -n "$worker_ns" create -f - <<YAML
 apiVersion: ate.dev/v1
 kind: WorkerPool
 metadata:
@@ -203,13 +203,13 @@ api_key=$(openssl rand -hex 32)
 runner_key=$(openssl rand -hex 32)
 registration=$(openssl rand -hex 32)
 adapter_key=$(openssl rand -hex 32)
-printf '%s' "$adapter_key" | k -n "$SERVICE_NS" create secret generic substrate-remote-auth --from-file=token=/dev/stdin
+printf '%s' "$adapter_key" | kubectl --context "$context" -n "$SERVICE_NS" create secret generic substrate-remote-auth --from-file=token=/dev/stdin
 cat >"$work/api.env" <<ENV
 SANDBOX_API_KEYS=$api_key
 SANDBOX_API_RUNNER_API_KEY=$runner_key
 SANDBOX_API_RUNNER_REGISTRATION_TOKEN=$registration
 ENV
-k -n "$SERVICE_NS" create secret generic substrate-remote-api-env --from-env-file="$work/api.env"
+kubectl --context "$context" -n "$SERVICE_NS" create secret generic substrate-remote-api-env --from-env-file="$work/api.env"
 echo '::endgroup::'
 
 worker_ready() {
@@ -235,7 +235,7 @@ wait_for 'golden ROOTFS snapshot' 300 golden_ready
 # import images into nodes with containerd config version 4.
 kind_bin=$(cd "$work/substrate" && hack/run-tool.sh --print-bin-path kind)
 PATH="${kind_bin%/*}:$PATH" bash scripts/deploy-substrate-remote-kind.sh --prepared
-openssl rand -hex 32 | tr -d '\n' | k -n "$SERVICE_NS" create secret generic n8n-encryption --from-file=N8N_ENCRYPTION_KEY=/dev/stdin
+openssl rand -hex 32 | tr -d '\n' | kubectl --context "$context" -n "$SERVICE_NS" create secret generic n8n-encryption --from-file=N8N_ENCRYPTION_KEY=/dev/stdin
 helm install n8n oci://ghcr.io/n8n-io/n8n-helm-chart/n8n --version 2.1.0 \
 	--kube-context "$context" --namespace "$SERVICE_NS" \
 	-f docs/examples/substrate-remote/n8n-values.yaml --wait --timeout 5m
@@ -295,7 +295,7 @@ check_egress() {
 check_egress offline-dns "$left" 'require("dns").resolve4("example.com", err => process.exit(err?.code === "ENOTFOUND" ? 0 : 1))'
 check_egress public-web "$right" 'Promise.all([fetch("https://registry.npmjs.org/-/ping"),fetch("http://10.0.0.1")]).then(([web,privateIP]) => process.exit(web.ok && privateIP.status === 403 ? 0 : 1))'
 # Use the manifest shipped by the deployed Assistant, including its SDK pin.
-k -n "$SERVICE_NS" exec deployment/n8n-main -- sh -c 'cd /usr/local/lib/node_modules/n8n && node -p "require(\"./node_modules/@n8n/instance-ai/dist/workspace/sandbox-setup.js\").PACKAGE_JSON"' >"$work/package.json"
+kubectl --context "$context" -n "$SERVICE_NS" exec deployment/n8n-main -- sh -c 'cd /usr/local/lib/node_modules/n8n && node -p "require(\"./node_modules/@n8n/instance-ai/dist/workspace/sandbox-setup.js\").PACKAGE_JSON"' >"$work/package.json"
 request assistant-manifest -X PUT -H 'Content-Type: application/octet-stream' --data-binary "@$work/package.json" "$api_url/sandboxes/$left/files?path=/home/user/workspace/package.json"
 request assistant-install -H 'Content-Type: application/json' --data '{"command":"cd /home/user/workspace && npm install --ignore-scripts --no-audit --no-fund --prefer-online && npm ls @n8n/workflow-sdk --depth=0","timeout_ms":20000}' "$api_url/sandboxes/$left/executions"
 jq -es 'any(.[]; .type == "exit" and .exit_code == 0)' "$artifacts/assistant-install.log" >/dev/null
