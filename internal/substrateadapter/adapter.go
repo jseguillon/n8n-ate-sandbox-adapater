@@ -24,6 +24,7 @@ var label = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // Server is a shared adapter backed by a dedicated ActorTemplate.
 type Server struct {
+	metrics *decisions
 	pb.UnimplementedRemoteRuntimeServer
 	control                                   ate.ControlClient
 	space, template, previousTemplate, router string
@@ -136,6 +137,7 @@ func (s *Server) inventory(ctx context.Context) ([]workspace, error) {
 				continue
 			}
 			if seen[id] {
+				s.metrics.reject("ambiguous_uuid")
 				return nil, status.Error(codes.FailedPrecondition, "multiple Actors share a sandbox UUID")
 			}
 			seen[id] = true
@@ -170,6 +172,7 @@ func (s *Server) getTemplate(ctx context.Context) (*ate.ActorTemplate, error) {
 		return nil, err
 	}
 	if err = checkTemplate(template); err != nil {
+		s.metrics.reject("template")
 		return nil, err
 	}
 	return template, nil
@@ -199,14 +202,17 @@ func checkTemplate(template *ate.ActorTemplate) error {
 func (s *Server) validateRequest(request *pb.CreateSandboxRequest, template *ate.ActorTemplate) error {
 	if request.GetKind() != pb.SandboxKind_SANDBOX_KIND_WORKSPACE ||
 		len(request.GetVolumes()) != 0 {
+		s.metrics.reject("request_shape")
 		return status.Error(codes.InvalidArgument, "expected a workspace without volumes")
 	}
 	if err := validateEgress(request); err != nil {
+		s.metrics.reject("egress_request")
 		return err
 	}
 	configured := template.GetContainers()[0]
 	image := request.GetImage()
 	if image.GetReference() == "" || !strings.HasPrefix(image.GetDigest(), "sha256:") || configured.GetImage() != image.GetReference()+"@"+image.GetDigest() {
+		s.metrics.reject("image")
 		return status.Error(codes.InvalidArgument, "sandbox image differs from the pinned template digest")
 	}
 	usedEnv := make(map[string]string)
@@ -215,6 +221,7 @@ func (s *Server) validateRequest(request *pb.CreateSandboxRequest, template *ate
 	}
 	for key, value := range request.GetEnv() {
 		if available, ok := usedEnv[key]; !ok || available != value {
+			s.metrics.reject("environment")
 			return status.Error(codes.InvalidArgument, "requested environment is not provided by the template")
 		}
 	}
@@ -223,6 +230,7 @@ func (s *Server) validateRequest(request *pb.CreateSandboxRequest, template *ate
 	resources := request.GetResources()
 	if limits.GetMemoryBytes() != resources.GetMemoryBytes() || limits.GetCpuMillicores() != 10*int64(resources.GetCpuPercent()) ||
 		resources.GetDiskBytes() != 0 || (resources.GetPidsLimit() != 0 && resources.GetPidsLimit() != 256) {
+		s.metrics.reject("resources")
 		return status.Error(codes.InvalidArgument, "requested resource limits do not match the template; unsupported disk or PID request")
 	}
 	return nil
@@ -262,12 +270,13 @@ func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxReq
 	if err = s.validateRequest(request, template); err != nil {
 		return nil, err
 	}
-	actor, err := s.createWithinCapacity(ctx, request)
+	actor, origin, err := s.createWithinCapacity(ctx, request)
 	if err != nil {
 		return nil, err
 	}
 	ref := &ate.ObjectRef{Atespace: s.space, Name: actor.GetMetadata().GetName()}
 	if actor.GetStatus().GetState() == ate.ActorState_ACTOR_STATE_CRASHED {
+		s.metrics.reject("crashed_actor")
 		return nil, status.Error(codes.FailedPrecondition, "Actor crashed; refusing to restore stale workspace")
 	}
 	err = s.checkPolicy(ctx, ref)
@@ -285,6 +294,11 @@ func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxReq
 			return nil, err
 		}
 	}
+	egress := "none"
+	if request.GetEgress() == pb.Egress_EGRESS_PUBLIC {
+		egress = "public"
+	}
+	s.metrics.bind(origin, egress)
 	return &pb.CreateSandboxResponse{DaemonEndpoint: s.endpoint(ref)}, nil
 }
 

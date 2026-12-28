@@ -43,6 +43,7 @@ func TestIndependentCheckpointsAndCancelledWaiter(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		metrics := adapter.EnableMetrics()
 		first, second := uuid.NewString(), uuid.NewString()
 		for _, id := range []string{first, second} {
 			name, err := actorName(id, "runner-0", false)
@@ -74,11 +75,15 @@ func TestIndependentCheckpointsAndCancelledWaiter(t *testing.T) {
 		if firstActor != control.actors[0].Metadata.Name || secondActor != control.actors[1].Metadata.Name {
 			t.Fatal("overlapping checkpoints on one workspace")
 		}
+		time.Sleep(time.Second)
 		cancel()
 		synctest.Wait()
 		if len(results) != 1 || status.Code(<-results) != codes.Canceled {
 			t.Fatal("canceled waiter did not exit promptly")
 		}
+		checkMetrics(t, metrics,
+			`sandbox_adapter_lock_wait_seconds_count{lock="workspace",outcome="acquired"} 2`,
+			`sandbox_adapter_lock_wait_seconds_sum{lock="workspace",outcome="canceled"} 1`)
 		close(control.proceed)
 		for range 2 {
 			if err := <-results; err != nil {
@@ -119,7 +124,7 @@ func TestUnlimitedCreatesOverlap(t *testing.T) {
 		for range 2 {
 			go func() {
 				request := &pb.CreateSandboxRequest{SandboxId: uuid.NewString(), Egress: pb.Egress_EGRESS_NONE}
-				_, err := adapter.createWithinCapacity(t.Context(), request)
+				_, _, err := adapter.createWithinCapacity(t.Context(), request)
 				results <- err
 			}()
 		}
@@ -141,11 +146,12 @@ func TestConcurrentAdmission(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		metrics := adapter.EnableMetrics()
 		results := make(chan error, 64)
 		for range cap(results) {
 			request := &pb.CreateSandboxRequest{SandboxId: uuid.NewString(), Egress: pb.Egress_EGRESS_NONE, Labels: map[string]string{"runner_id": "runner-0"}}
 			go func() {
-				_, err := adapter.createWithinCapacity(t.Context(), request)
+				_, _, err := adapter.createWithinCapacity(t.Context(), request)
 				results <- err
 			}()
 		}
@@ -159,6 +165,9 @@ func TestConcurrentAdmission(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		checkMetrics(t, metrics,
+			`sandbox_adapter_lock_wait_seconds_count{lock="admission",outcome="acquired"} 64`,
+			`sandbox_adapter_rejections_total{reason="capacity"} 48`)
 		if admitted != 16 {
 			t.Fatalf("admitted %d requests for 16 slots", admitted)
 		}

@@ -115,6 +115,14 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	defer func() { _ = listener.Close() }()
+	if addr := os.Getenv("SUBSTRATE_ADAPTER_METRICS_LISTEN_ADDR"); addr != "" {
+		metrics, err := startMetrics(addr, adapter)
+		if err != nil {
+			return fmt.Errorf("start adapter metrics: %w", err)
+		}
+		defer func() { _ = metrics.Close() }()
+	}
 	return server.Serve(listener)
 }
 
