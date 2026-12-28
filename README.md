@@ -66,7 +66,7 @@ Kind installs cert-manager and a [namespace-scoped test CA](docs/examples/substr
 
 Both Kind variants install the API with the [official Helm chart 0.19.11](https://github.com/n8n-io/n8n-sandbox-service/tree/service/v1.20.0/charts/n8n-sandbox-service). The chart's built-in runner uses Docker-in-Docker, so `dataPlane.mode: external` leaves the [remote runner](docs/examples/substrate-remote/runner.yaml) in a separate StatefulSet with its ATE credentials. The `--helm` flag selects Helm for the adapter as well.
 
-`make sandbox-service-chart DESTDIR="$work"` downloads the release archive, verifies its SHA-256 and extracts only the chart into an existing temporary directory. See the [remote adapter guide](https://github.com/n8n-io/n8n-sandbox-service/blob/service/v1.20.0/docs/remote-runtime-adapter-guide.md) for the protocol.
+Helm pulls `oci://ghcr.io/n8n-io/n8n-sandbox-service/n8n-sandbox-service` directly from GHCR. No Sandbox Service checkout or build is required. See the [remote adapter guide](https://github.com/n8n-io/n8n-sandbox-service/blob/service/v1.20.0/docs/remote-runtime-adapter-guide.md) for the protocol.
 
 Keep the API, runner and workspace base on the same release. Use a fresh cluster for upgrades. The installer exits if the target Kind cluster already exists.
 

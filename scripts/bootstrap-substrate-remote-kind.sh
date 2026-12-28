@@ -118,7 +118,6 @@ if ! ate --preview get actor-template "$ACTOR_TEMPLATE" --atespace "$ATESPACE" >
 	envsubst <"$assets/actor-template.yaml" | ate --preview create actor-template --filename -
 fi
 
-make sandbox-service-chart DESTDIR="$work"
 bash scripts/install-kind-certificates.sh
 required_secrets=(substrate-remote-auth "$RUNNER_REGISTRATION_SECRET" substrate-remote-api-env)
 existing_secrets=$(k -n "$SERVICE_NS" get secret "${required_secrets[@]}" --ignore-not-found -o name)
@@ -155,7 +154,7 @@ ENV
 	install_secret substrate-remote-api-env --from-env-file="$work/api.env"
 fi
 
-helm upgrade --install sandbox "$work/n8n-sandbox-service" --kube-context "$context" -n "$SERVICE_NS" \
+helm upgrade --install sandbox oci://ghcr.io/n8n-io/n8n-sandbox-service/n8n-sandbox-service --version 0.19.11 --kube-context "$context" -n "$SERVICE_NS" \
 	-f "$assets/sandbox-service-values.yaml" --wait --timeout 3m
 
 worker_ready() {

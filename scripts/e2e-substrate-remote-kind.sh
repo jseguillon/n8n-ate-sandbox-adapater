@@ -205,7 +205,6 @@ docker build -f Dockerfile.workspace -t "$image" .
 docker push "$image"
 export SANDBOX_IMAGE
 SANDBOX_IMAGE="$image@$(crane digest "$image")"
-make sandbox-service-chart DESTDIR="$work"
 bash scripts/install-kind-certificates.sh
 api_key=$(openssl rand -hex 32)
 runner_key=$(openssl rand -hex 32)
@@ -230,7 +229,7 @@ SANDBOX_API_RUNNER_REGISTRATION_TOKEN=$registration
 ENV
 k -n "$SERVICE_NS" create secret generic "$RUNNER_REGISTRATION_SECRET" --from-env-file="$work/runner.env"
 k -n "$SERVICE_NS" create secret generic api-ci-env --from-env-file="$work/api.env"
-helm upgrade --install sandbox "$work/n8n-sandbox-service" --kube-context "$context" -n "$SERVICE_NS" \
+helm upgrade --install sandbox oci://ghcr.io/n8n-io/n8n-sandbox-service/n8n-sandbox-service --version 0.19.11 --kube-context "$context" -n "$SERVICE_NS" \
 	-f "$assets/sandbox-service-values.yaml" --set auth.existingSecret=api-ci-env \
 	--set-string api.config.idleStopAfter=18s,api.config.idleSweepInterval=2s \
 	--set-string 'api.extraEnv[0].name=SANDBOX_API_ACTIVITY_WRITE_INTERVAL,api.extraEnv[0].value=1s' \
