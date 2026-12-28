@@ -70,44 +70,44 @@ runtimeConfig:
 YAML
 fi
 
-kubectl_cmd=(kubectl --kubeconfig "$kubeconfig" --context "kind-$KIND_CLUSTER")
+export KIND_CLUSTER KUBECONFIG="$kubeconfig"
+context="kind-$KIND_CLUSTER"
 assets=docs/examples/substrate-remote
-namespace=$("${kubectl_cmd[@]}" get namespace --ignore-not-found "$SERVICE_NS" \
+namespace=$(kubectl --context "$context" get namespace --ignore-not-found "$SERVICE_NS" \
 	-o 'go-template={{.metadata.name}}{{with index .metadata.labels "n8n.io/substrate-remote-setup"}} {{.}}{{end}}')
 case "$namespace" in
 '' | "$SERVICE_NS pending" | "$SERVICE_NS platform-ready")
-	KUBECONFIG="$kubeconfig" KIND_CLUSTER="$KIND_CLUSTER" \
-		bash scripts/bootstrap-substrate-remote-kind.sh
+	bash scripts/bootstrap-substrate-remote-kind.sh
 	;;
 esac
-sandbox=("${kubectl_cmd[@]}" -n "$SERVICE_NS")
-"${sandbox[@]}" get secret substrate-remote-auth substrate-remote-api-env -o name >/dev/null
+kubectl --context "$context" -n "$SERVICE_NS" get secret substrate-remote-auth substrate-remote-api-env -o name >/dev/null
 
 helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager \
-	--version v1.22.0 --kubeconfig "$kubeconfig" --kube-context "kind-$KIND_CLUSTER" \
+	--version v1.22.0 --kube-context "$context" \
 	--namespace cert-manager --create-namespace --set crds.enabled=true --wait --timeout 5m
-"${sandbox[@]}" apply -f "$assets/kind-certificates.yaml"
-"${sandbox[@]}" wait --for=condition=Ready --timeout=180s issuer/sandbox-ca
+kubectl --context "$context" -n "$SERVICE_NS" apply -f "$assets/kind-certificates.yaml"
+kubectl --context "$context" -n "$SERVICE_NS" wait --for=condition=Ready --timeout=180s issuer/sandbox-ca
 
 envsubst <"$assets/sandbox-service-values.yaml" >"$kubeconfig_dir/service-values.yaml"
 helm upgrade --install sandbox oci://ghcr.io/n8n-io/n8n-sandbox-service/n8n-sandbox-service \
-	--version 0.19.11 --kubeconfig "$kubeconfig" --kube-context "kind-$KIND_CLUSTER" \
+	--version 0.19.11 --kube-context "$context" \
 	--namespace "$SERVICE_NS" -f "$kubeconfig_dir/service-values.yaml" --wait --timeout 3m
 
-KUBECONFIG="$kubeconfig" KIND_CLUSTER="$KIND_CLUSTER" python3 scripts/configure-egress.py
+python3 scripts/configure-egress.py
 make substrate-adapter-image ADAPTER_IMAGE="$ADAPTER_IMAGE"
 kind load docker-image --name "$KIND_CLUSTER" "$ADAPTER_IMAGE"
 
 helm upgrade --install substrate-remote-adapter charts/substrate-adapter \
-	--kubeconfig "$kubeconfig" --kube-context "kind-$KIND_CLUSTER" --namespace "$SERVICE_NS" \
+	--kube-context "$context" --namespace "$SERVICE_NS" \
 	--set-string image.repository="${ADAPTER_IMAGE%:*}" --set-string image.tag="${ADAPTER_IMAGE##*:}" \
 	--set-string runner.id="$RUNNER_ID" --set-string ate.atespace="$ATESPACE" \
 	--set-string ate.actorTemplate="$ACTOR_TEMPLATE" --set-string ate.apiEndpoint="$ATE_API_ENDPOINT" \
 	--set-string ate.tokenAudience="$ATE_TOKEN_AUDIENCE" --set-string ate.routerOrigin="$ROUTER_ORIGIN" \
 	--wait --timeout 3m
-"${kubectl_cmd[@]}" -n "$SERVICE_NS" rollout status deployment/substrate-remote-adapter --timeout=120s
+kubectl --context "$context" -n "$SERVICE_NS" rollout status deployment/substrate-remote-adapter --timeout=120s
 
-"${sandbox[@]}" apply -f "$assets/runner-service-account.yaml"
-"${sandbox[@]}" patch statefulset sandbox-sysbox-runner --type=strategic --patch-file "$assets/runner-patch.yaml"
-"${sandbox[@]}" scale statefulset sandbox-sysbox-runner --current-replicas=0 --replicas=1
-"${sandbox[@]}" rollout status statefulset/sandbox-sysbox-runner --timeout=180s
+kubectl --context "$context" -n "$SERVICE_NS" apply -f "$assets/runner-service-account.yaml"
+kubectl --context "$context" -n "$SERVICE_NS" patch statefulset sandbox-sysbox-runner \
+	--type=strategic --patch-file "$assets/runner-patch.yaml"
+kubectl --context "$context" -n "$SERVICE_NS" scale statefulset sandbox-sysbox-runner --current-replicas=0 --replicas=1
+kubectl --context "$context" -n "$SERVICE_NS" rollout status statefulset/sandbox-sysbox-runner --timeout=180s
