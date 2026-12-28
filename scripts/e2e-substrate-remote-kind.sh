@@ -281,7 +281,18 @@ used_runners() {
 left=$(create left none)
 if ((runner_count > 1)); then wait_for 'first runner reports one sandbox' 45 used_runners 1; fi
 right=$(create right public)
-if ((runner_count > 1)); then wait_for 'one sandbox per runner' 45 used_runners 2; fi
+if ((runner_count > 1)); then
+	wait_for 'one sandbox per runner' 45 used_runners 2
+	kubectl --context "$context" -n "$SERVICE_NS" rollout restart deployment/substrate-remote-adapter
+	kubectl --context "$context" -n "$SERVICE_NS" rollout status deployment/substrate-remote-adapter --timeout=120s
+	# Wait for fresh heartbeats so cached counts cannot satisfy this check.
+	restarted_at=$(date +%s)
+	inventory_recovered() {
+		api "$api_url/admin/runners" | jq -e --argjson since "$restarted_at" '[.runners[] | select(.healthy and .last_seen > $since and .capacity_used == 1)] | length == 2' >/dev/null
+	}
+	wait_for 'both runners report their sandbox after adapter restart' 90 inventory_recovered
+	echo 'PASS: both runners report one sandbox after adapter restart' | tee -a "$artifacts/steps.txt"
+fi
 [[ $left != "$right" ]] || {
 	echo '::error::Expected distinct workspace IDs'
 	exit 1
@@ -326,10 +337,9 @@ jq -es --arg marker "$left_marker" '([.[] | select(.type == "stdout") | .data] |
 		exit 1
 	}
 echo 'PASS: streamed exec for the left workspace'
-# The runner header uses the deterministic Actor name. Observe the
-# Actor in ATE as well as the Sandbox Service status to prove a real suspend.
-prefix=$(printf '%s' "$ATESPACE/$ACTOR_TEMPLATE" | sha256sum | cut -c1-16)
-left_actor="nr-$prefix-$left"
+# Find the Actor by UUID regardless of which runner handled creation.
+left_actor=$(ate get actors --atespace "$ATESPACE" -o json |
+	jq -er --arg prefix "nr-${left//-/}-" '[.actors[].metadata.name | select(startswith($prefix))] | select(length == 1) | .[0]')
 actor() { ate get actor "$left_actor" --atespace "$ATESPACE" -o json; }
 actor >"$artifacts/actor-before.json"
 left_uid=$(jq -er '.metadata.uid | select(length > 0)' "$artifacts/actor-before.json")

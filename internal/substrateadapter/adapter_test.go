@@ -2,6 +2,7 @@ package substrateadapter
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/jseguillon/n8n-ate-sandbox-adapater/internal/pb"
@@ -22,17 +23,6 @@ type memoryControl struct {
 
 func (m *memoryControl) GetActorTemplate(context.Context, *ate.GetActorTemplateRequest, ...grpc.CallOption) (*ate.ActorTemplate, error) {
 	return m.template, nil
-}
-func (m *memoryControl) GetActor(_ context.Context, request *ate.GetActorRequest, _ ...grpc.CallOption) (*ate.Actor, error) {
-	for _, actor := range m.others {
-		if actor.Metadata.Name == request.GetActor().GetName() {
-			return actor, nil
-		}
-	}
-	if m.actor == nil || m.actor.Metadata.Name != request.GetActor().GetName() {
-		return nil, status.Error(codes.NotFound, "absent")
-	}
-	return m.actor, nil
 }
 func (m *memoryControl) CreateActor(_ context.Context, request *ate.CreateActorRequest, _ ...grpc.CallOption) (*ate.Actor, error) {
 	m.creates++
@@ -205,16 +195,16 @@ func TestTemplateMigration(t *testing.T) {
 	if err := adapter.MigrateTemplate("original"); err != nil {
 		t.Fatal(err)
 	}
-	ref, err := adapter.ref("f11d5c09-c059-4471-97b2-d8dc22c29861")
+	name, err := actorName("f11d5c09-c059-4471-97b2-d8dc22c29861", "runner", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	actor := &ate.Actor{Metadata: &ate.ResourceMetadata{Atespace: "n8n", Name: ref.Name}, ActorTemplate: &ate.ObjectRef{Atespace: "n8n", Name: "original"}}
-	if !adapter.owns(actor) || adapter.templateRef().Name != "golden" {
+	actor := &ate.Actor{Metadata: &ate.ResourceMetadata{Atespace: "n8n", Name: name}, ActorTemplate: &ate.ObjectRef{Atespace: "n8n", Name: "original"}}
+	if _, _, ok := adapter.actorIdentity(actor); !ok || adapter.templateRef().Name != "golden" {
 		t.Fatal("lost original Actor or wrong creation template")
 	}
 	actor.ActorTemplate.Name = "unrelated"
-	if adapter.owns(actor) {
+	if _, _, ok := adapter.actorIdentity(actor); ok {
 		t.Fatal("accepted unrelated template")
 	}
 }
@@ -229,7 +219,7 @@ func TestSharedRunners(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := fake.actor
-	if first.Metadata.Name != actorPrefix("n8n", "template")+id {
+	if first.Metadata.Name != "nr-"+strings.ReplaceAll(id, "-", "")+"-runner-0" {
 		t.Fatal("unexpected Actor name")
 	}
 	request.Labels = map[string]string{"runner_id": "runner-1"}
@@ -259,6 +249,16 @@ func TestSharedRunners(t *testing.T) {
 		}
 		if test.count == 1 && list.Sandboxes[0].SandboxId != test.id {
 			t.Fatal("wrong owner")
+		}
+	}
+	restarted, err := New(fake, adapter.space, adapter.template, adapter.router, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for runner, expected := range map[string]string{"runner-0": id, "runner-1": request.SandboxId} {
+		list, err := restarted.ListSandboxes(ctx, &pb.ListSandboxesRequest{Labels: map[string]string{"runner_id": runner}})
+		if err != nil || len(list.GetSandboxes()) != 1 || list.Sandboxes[0].SandboxId != expected || list.Sandboxes[0].Labels["runner_id"] != runner {
+			t.Fatalf("inventory after restart for %s: %v %v", runner, list, err)
 		}
 	}
 	request.SandboxId = "54a1f95a-411a-45b0-a470-f303eb64b85b"
@@ -306,7 +306,7 @@ func TestUUIDAfterAdapterRestart(t *testing.T) {
 		t.Fatalf("resume: %v", err)
 	}
 	filtered, err := restarted.ListSandboxes(ctx, &pb.ListSandboxesRequest{Labels: request.Labels})
-	if err != nil || len(filtered.GetSandboxes()) != 0 {
+	if err != nil || len(filtered.GetSandboxes()) != 1 || filtered.Sandboxes[0].Labels["runner_id"] != "runner" {
 		t.Fatal("unexpected filtered result", filtered, err)
 	}
 	all, err := restarted.ListSandboxes(ctx, &pb.ListSandboxesRequest{})
@@ -323,5 +323,39 @@ func TestUUIDAfterAdapterRestart(t *testing.T) {
 	}
 	if _, err = restarted.CreateSandbox(ctx, request); err != nil {
 		t.Fatalf("create without labels: %v", err)
+	}
+}
+
+func TestPublicActorNameLimit(t *testing.T) {
+	adapter, fake, request := newTestWorkspace(t)
+	for _, invalid := range []string{"runner.example", strings.Repeat("x", 27)} {
+		request.Labels["runner_id"] = invalid
+		if _, err := adapter.CreateSandbox(t.Context(), request); status.Code(err) != codes.InvalidArgument || fake.creates != 0 {
+			t.Fatalf("runner %q: %v", invalid, err)
+		}
+	}
+	runner := strings.Repeat("r", 26)
+	request.Labels["runner_id"] = runner
+	if _, err := adapter.CreateSandbox(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+	id, got, ok := adapter.actorIdentity(fake.actor)
+	if !ok || id != request.SandboxId || got != runner || len(fake.actor.Metadata.Name) != 63 {
+		t.Fatal("invalid public Actor name", fake.actor.Metadata.Name)
+	}
+}
+
+func TestAmbiguousActorNames(t *testing.T) {
+	adapter, fake, request := newTestWorkspace(t)
+	if _, err := adapter.CreateSandbox(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+	name, err := actorName(request.SandboxId, "another", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.others = []*ate.Actor{{Metadata: &ate.ResourceMetadata{Name: name, Atespace: adapter.space}, ActorTemplate: adapter.templateRef()}}
+	if _, err := adapter.DeleteSandbox(t.Context(), &pb.DeleteSandboxRequest{SandboxId: request.SandboxId}); status.Code(err) != codes.FailedPrecondition || fake.actor == nil {
+		t.Fatalf("ambiguous delete: %v", err)
 	}
 }

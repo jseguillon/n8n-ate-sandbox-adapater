@@ -19,8 +19,7 @@ import (
 //go:embed blocked-cidrs.txt
 var blockedCIDRs string
 
-// StartSandbox carries only an ID. Keep the original offline names and persist
-// public mode in the Actor name so retries cannot elevate older workspaces.
+// StartSandbox carries only an ID. The name records which policy to verify.
 const webPrefix = "web-"
 
 func validateEgress(request *pb.CreateSandboxRequest) error {

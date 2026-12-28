@@ -60,7 +60,7 @@ make test
 
 The Kind installer creates `n8n-ate-helm` and installs the API and remote runner with the [official Sandbox Service chart 0.19.11](https://github.com/n8n-io/n8n-sandbox-service/tree/service/v1.20.0/charts/n8n-sandbox-service). The chart requests all four API and runner certificates from the [Kind cert-manager issuer](docs/examples/kind/certs/sandbox-ca.yaml). The adapter chart uses the ATE projected Service DNS certificate.
 
-The [values](docs/examples/kind/n8n-sandbox-service/values.yaml) select the official remote runner image, disable Sysbox scheduling and runtime settings, and project the ATE credentials. The chart names the StatefulSet `sandbox-sysbox-runner`. The registration test checks the number of healthy runners. Actor names use the Atespace, template and sandbox UUID.
+The [values](docs/examples/kind/n8n-sandbox-service/values.yaml) select the official remote runner image, disable Sysbox scheduling and runtime settings, and project the ATE credentials. The chart names the StatefulSet `sandbox-sysbox-runner`. The registration test checks the number of healthy runners.
 
 Chart 0.19.11 lacks runner ServiceAccount and security context values. The installer starts with zero runner replicas, creates the [ServiceAccount](docs/examples/kind/n8n-sandbox-service/runner-service-account.yaml) authorized by ATE, applies [runner-patch.yaml](docs/examples/kind/n8n-sandbox-service/runner-patch.yaml) with `kubectl patch`, then scales to one. The patch and scale are outside Helm. Recheck both before upgrading a live release. Restarting a runner can delete workspaces.
 
@@ -91,7 +91,11 @@ To delete a cluster and its data, use `kind delete cluster --name n8n-ate-helm`.
 
 ## Shared runners
 
-Use one adapter per trusted Atespace and template. Any authenticated runner can address a sandbox in that scope by UUID. The adapter checks the template and egress policy. It stores creation labels in memory only for list filters. After an adapter restart, existing Actors remain accessible and count towards shared capacity. Filtered lists omit Actors whose labels are unknown, so a runner can undercount or miss cleanup.
+Use one adapter per trusted Atespace and template. Any authenticated runner in this scope can address a sandbox by UUID. The adapter lists Actors in the Atespace and checks their template. Duplicate sandbox UUIDs block operations until the conflict is resolved.
+
+Actor names contain the egress prefix (`nr-` for offline or `web-` for public), the UUID without dashes and the creating runner's ID if supplied. Use a lowercase DNS label of up to 26 characters for the runner ID. The ID is visible in ATE and routing headers. A retry from another runner keeps the same Actor and runner label.
+
+The adapter restores `runner_id` from the Actor name for capacity reporting and startup cleanup. Additional labels are cached in memory and disappear on adapter restart.
 
 Use a separate Atespace for Actors with runner-specific name hashes. The shared adapter cannot discover those Actors. Keep their adapter running until their workspaces drain.
 
@@ -120,7 +124,7 @@ kubectl -n sandbox-workers get workerpool
 
 The adapter requires a ROOTFS ActorTemplate with a ready golden snapshot tag. The Kind installer waits up to five minutes for the template controller. A missing tag makes the adapter temporarily unavailable. A failed build or disabled golden snapshots prevent readiness. Individual workspace suspensions still use synchronous durability.
 
-When switching an existing deployment to a new template with the same image and limits, set `SUBSTRATE_PREVIOUS_ACTOR_TEMPLATE` to the original name before starting the adapter. Keep it set to retain the original Actor name prefix. Existing Actors keep their template. New Actors use the golden template. Update the adapter alone to avoid runner cleanup.
+When switching an existing deployment to a new template with the same image and limits, set `SUBSTRATE_PREVIOUS_ACTOR_TEMPLATE` to the original name before starting the adapter. Keep it set while Actors use that template. Existing Actors keep their template. New Actors use the golden template. Update the adapter alone to avoid runner cleanup.
 
 ## Workspace network access
 
