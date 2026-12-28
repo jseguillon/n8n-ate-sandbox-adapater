@@ -272,9 +272,21 @@ func TestConcurrentRunners(t *testing.T) {
 	adapter.capacity = 1
 	request.Egress = pb.Egress_EGRESS_NONE
 	results := make(chan error, 2)
-	for index, id := range []string{request.SandboxId, "1d28980f-490a-400a-a124-b51bd964dc14"} {
-		create := &pb.CreateSandboxRequest{SandboxId: id, Kind: request.Kind, Egress: request.Egress, Image: request.Image, Resources: request.Resources, Labels: map[string]string{"runner_id": []string{"one", "two"}[index]}}
-		go func() { _, err := adapter.CreateSandbox(t.Context(), create); results <- err }()
+	for runner, id := range map[string]string{
+		"one": request.SandboxId,
+		"two": "1d28980f-490a-400a-a124-b51bd964dc14",
+	} {
+		go func() {
+			_, err := adapter.CreateSandbox(t.Context(), &pb.CreateSandboxRequest{
+				SandboxId: id,
+				Kind:      request.Kind,
+				Egress:    request.Egress,
+				Image:     request.Image,
+				Resources: request.Resources,
+				Labels:    map[string]string{"runner_id": runner},
+			})
+			results <- err
+		}()
 	}
 	counts := map[codes.Code]int{}
 	for range 2 {

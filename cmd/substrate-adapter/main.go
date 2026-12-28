@@ -1,4 +1,4 @@
-// Command substrate-adapter manages Agent Substrate workspaces for one remote runner.
+// Command substrate-adapter manages Agent Substrate workspaces for remote runners.
 package main
 
 import (
