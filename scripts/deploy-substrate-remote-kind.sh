@@ -98,6 +98,7 @@ kind load docker-image --name "$KIND_CLUSTER" "$ADAPTER_IMAGE"
 helm upgrade --install substrate-remote-adapter charts/substrate-adapter \
 	--kube-context "$context" --namespace "$SERVICE_NS" \
 	--set-string image.repository="${ADAPTER_IMAGE%:*}" --set-string image.tag="${ADAPTER_IMAGE##*:}" \
+	--set runner.capacity=0 \
 	--set-string ate.atespace="$ATESPACE" \
 	--set-string ate.actorTemplate="$ACTOR_TEMPLATE" --set-string ate.apiEndpoint="$ATE_API_ENDPOINT" \
 	--set-string ate.tokenAudience="$ATE_TOKEN_AUDIENCE" --set-string ate.routerOrigin="$ROUTER_ORIGIN" \

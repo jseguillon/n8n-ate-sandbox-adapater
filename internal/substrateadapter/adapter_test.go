@@ -2,6 +2,7 @@ package substrateadapter
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -264,6 +265,36 @@ func TestSharedRunners(t *testing.T) {
 	request.SandboxId = "54a1f95a-411a-45b0-a470-f303eb64b85b"
 	if _, err := adapter.CreateSandbox(ctx, request); status.Code(err) != codes.ResourceExhausted {
 		t.Fatalf("shared capacity: %v", err)
+	}
+}
+
+func TestZeroCapacity(t *testing.T) {
+	ctx := t.Context()
+	config, fake, request := newTestWorkspace(t)
+	if _, err := New(fake, config.space, config.template, config.router, -1); err == nil {
+		t.Fatal("accepted negative capacity")
+	}
+	adapter, err := New(fake, config.space, config.template, config.router, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := adapter.GetInfo(ctx, &pb.GetInfoRequest{})
+	if err != nil || info == nil || info.CapacityTotal != 0 {
+		t.Fatalf("GetInfo: %v, %v", info, err)
+	}
+	request.Egress = pb.Egress_EGRESS_NONE
+	// Exceed the standalone chart quota while retaining every Actor in inventory.
+	for index := range 17 {
+		request.SandboxId = fmt.Sprintf("f11d5c09-c059-4471-97b2-%012d", index)
+		if _, err := adapter.CreateSandbox(ctx, request); err != nil {
+			t.Fatalf("create %d: %v", index, err)
+		}
+		fake.others = append(fake.others, fake.actor)
+		fake.actor = nil
+	}
+	list, err := adapter.ListSandboxes(ctx, &pb.ListSandboxesRequest{Labels: request.Labels})
+	if err != nil || len(list.GetSandboxes()) != 17 {
+		t.Fatalf("inventory size %d: %v", len(list.GetSandboxes()), err)
 	}
 }
 

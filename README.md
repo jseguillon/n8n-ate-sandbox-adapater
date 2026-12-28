@@ -119,7 +119,9 @@ The runner forwards StopSandbox. The adapter immediately requests synchronous su
 
 ## Workspace capacity
 
-The Kind example allows 16 workspaces. Suspended workspaces still count toward this limit. If n8n reports no available runners, check `GET /admin/runners` for `capacity_used` and `capacity_total`. Adjust `SUBSTRATE_ADAPTER_CAPACITY` on the adapter to change the limit without restarting the runner. Worker resources determine how many workspaces can run concurrently.
+Kind sets the adapter's `runner.capacity` to `0` and Sandbox Service's `runner.config.capacityTotal` to `"0"`. Each runner reports `capacity_total: 0` (unlimited) and counts its own workspaces, including suspended ones, in `capacity_used`. Check both fields with `GET /admin/runners`. Worker resources determine how many Actors can run concurrently.
+
+The standalone adapter chart defaults to a shared quota of 16 workspaces. A positive quota also becomes the total reported by each runner. With multiple runners, the sum of their reported totals can exceed the shared quota.
 
 If ATE reports `no worker has room for the actor`, check the WorkerPool separately. Fresh local Kind deployments use three workers, each requesting 1 CPU and 4 GiB of memory with a 3 CPU limit. Set `ATE_WORKER_COUNT` before first deployment on smaller hosts. CI uses one worker. To add capacity to an existing installation without restarting the runner, increase the WorkerPool replica count.
 

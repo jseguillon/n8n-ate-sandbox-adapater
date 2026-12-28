@@ -36,7 +36,7 @@ type Server struct {
 // New binds a server to one Atespace and template.
 func New(control ate.ControlClient, space, template, router string, capacity int32) (*Server, error) {
 	endpoint, err := url.Parse(router)
-	if !label.MatchString(space) || !label.MatchString(template) || capacity < 1 ||
+	if !label.MatchString(space) || !label.MatchString(template) || capacity < 0 ||
 		err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.User != nil ||
 		(endpoint.Path != "" && endpoint.Path != "/") || endpoint.RawQuery != "" || endpoint.Fragment != "" {
 		return nil, fmt.Errorf("invalid Atespace, template, router origin or capacity")
@@ -278,7 +278,7 @@ func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxReq
 		}
 	}
 	if actor == nil {
-		if len(workspaces) >= int(s.capacity) {
+		if s.capacity > 0 && len(workspaces) >= int(s.capacity) {
 			return nil, capacityError()
 		}
 		ref.Name, err = actorName(request.GetSandboxId(), request.GetLabels()["runner_id"], public)

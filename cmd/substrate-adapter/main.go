@@ -54,8 +54,8 @@ func run() error {
 	}
 	expected := "Bearer " + token
 	capacity, err := strconv.ParseInt(os.Getenv("SUBSTRATE_ADAPTER_CAPACITY"), 10, 32)
-	if err != nil || capacity < 1 {
-		return errors.New("set SUBSTRATE_ADAPTER_CAPACITY to a positive integer")
+	if err != nil || capacity < 0 {
+		return errors.New("set SUBSTRATE_ADAPTER_CAPACITY to a non-negative integer")
 	}
 	address := os.Getenv("SUBSTRATE_API_ENDPOINT")
 	if _, _, err = net.SplitHostPort(address); err != nil {
