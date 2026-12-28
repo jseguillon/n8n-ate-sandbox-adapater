@@ -1,0 +1,86 @@
+# The Kind installer expects Service sandbox-api and StatefulSet sandbox-sysbox-runner.
+fullnameOverride: sandbox
+# The chart manages both the API and the remote runner in this cluster.
+dataPlane:
+  mode: in-cluster
+
+# The installer creates this Secret. The chart injects its keys at pod startup.
+auth:
+  existingSecret: substrate-remote-api-env
+  secretKeys:
+    # n8n sends this key to the Sandbox Service API.
+    apiKeys: SANDBOX_API_KEYS
+    # The runner presents this bearer token when registering with the API.
+    runnerRegistrationToken: SANDBOX_API_RUNNER_REGISTRATION_TOKEN
+    # The API sends one key. The runner accepts a list. Kind shares one key here.
+    runnerApiKey: SANDBOX_API_RUNNER_API_KEY
+    runnerApiKeys: SANDBOX_API_RUNNER_API_KEY
+
+# cert-manager issues client and server certificates for registration and control.
+# The API and runner reload key pairs on TLS handshakes and read CA roots at startup.
+tls:
+  mode: certManager
+  certManager:
+    issuerRef:
+      name: sandbox-ca
+      kind: Issuer
+
+api:
+  # Short intervals let the Kind test observe idle suspension and resume.
+  config:
+    idleStopAfter: 18s
+    idleSweepInterval: 2s
+  extraEnv:
+    - {name: SANDBOX_API_ACTIVITY_WRITE_INTERVAL, value: "1s"}
+  # The sandbox API database is ephemeral. ATE stores workspace snapshots.
+  persistence:
+    enabled: false
+
+runner:
+  # The installer patches the pod identity before scaling up.
+  replicaCount: 0
+  image:
+    repository: n8nio/n8n-sandbox-service-runner-remote
+  # The non-privileged template is named sysbox even with the remote image.
+  sysbox:
+    runtime:
+      runtimeClassName: ""
+      hostUsers: null
+    scheduling:
+      nodeSelector: null
+      tolerations: null
+  config:
+    capacityTotal: "16"
+  extraEnv:
+    - {name: SANDBOX_RUNNER_SANDBOX_KINDS, value: general}
+    # Runner to adapter over gRPC. The CA verifies the server. The bearer authenticates the runner.
+    - {name: SANDBOX_RUNNER_REMOTE_ADAPTER_ADDR, value: "substrate-remote-adapter.$(POD_NAMESPACE).svc:9443"}
+    - name: SANDBOX_RUNNER_REMOTE_ADAPTER_TOKEN
+      valueFrom:
+        secretKeyRef: {name: substrate-remote-auth, key: token}
+    - {name: SANDBOX_RUNNER_REMOTE_ADAPTER_CA_FILE, value: /ate/ca.crt}
+    # The installer supplies the same digest-pinned image as the ActorTemplate.
+    - {name: SANDBOX_RUNNER_REMOTE_SANDBOX_IMAGE, value: "${SANDBOX_IMAGE}"}
+    # Runner to ATE Router over mTLS. Both client paths read the same PEM bundle.
+    - {name: SANDBOX_RUNNER_REMOTE_DAEMON_CA_FILE, value: /ate/ca.crt}
+    - {name: SANDBOX_RUNNER_REMOTE_DAEMON_CERT_FILE, value: /ate/bundle.pem}
+    - {name: SANDBOX_RUNNER_REMOTE_DAEMON_KEY_FILE, value: /ate/bundle.pem}
+  extraVolumeMounts:
+    - {name: identity, mountPath: /ate, readOnly: true}
+    - {name: data, mountPath: /var/sandboxes}
+  extraVolumes:
+    - name: data
+      emptyDir: {}
+    - name: identity
+      projected:
+        sources:
+          # Public roots for the adapter and router. ATE marks active bundles as live.
+          - clusterTrustBundle:
+              signerName: servicedns.podcert.ate.dev/identity
+              labelSelector: {matchLabels: {podcert.ate.dev/canarying: live}}
+              path: ca.crt
+          # The kubelet rotates the private key and client certificate for this ServiceAccount.
+          - podCertificate:
+              signerName: podidentity.podcert.ate.dev/identity
+              credentialBundlePath: bundle.pem
+              keyType: ECDSAP256

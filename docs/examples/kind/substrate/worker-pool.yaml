@@ -1,0 +1,15 @@
+apiVersion: ate.dev/v1
+kind: WorkerPool
+metadata:
+  name: "$ATE_WORKLOAD"
+  labels: {workload: "$ATE_WORKLOAD"}
+spec:
+  replicas: $WORKER_REPLICAS
+  workerImage: "$WORKER_IMAGE"
+  sandboxClasses:
+    - {name: gvisor}
+  template:
+    nodeSelector: $WORKER_NODE_SELECTOR
+    resources:
+      requests: {cpu: "1", memory: 4Gi}
+      limits: {cpu: "$WORKER_CPU_LIMIT", memory: 4Gi}

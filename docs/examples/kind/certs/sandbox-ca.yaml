@@ -1,0 +1,27 @@
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: sandbox-selfsigned
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: sandbox-ca
+spec:
+  isCA: true
+  commonName: sandbox-kind-ca
+  subject:
+    organizations: [sandbox-kind]
+  secretName: sandbox-ca
+  issuerRef:
+    name: sandbox-selfsigned
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: sandbox-ca
+spec:
+  ca:
+    secretName: sandbox-ca

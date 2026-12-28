@@ -1,0 +1,29 @@
+# Keep the Assistant version aligned with Dockerfile.workspace.
+image:
+  repository: docker.io/n8nio/n8n
+  tag: "3.5.4"
+
+# Kind runs one n8n pod with SQLite. The Sandbox Service runner runs separately.
+queueMode:
+  enabled: false
+taskRunners:
+  enabled: false
+database:
+  type: sqlite
+persistence:
+  enabled: true
+  size: 1Gi
+# Keep the N8N_ENCRYPTION_KEY Secret with the database across pod restarts.
+secretRefs:
+  existingSecret: n8n-encryption
+
+env:
+  main:
+    N8N_INSTANCE_AI_SANDBOX_ENABLED: "true"
+    N8N_INSTANCE_AI_SANDBOX_PROVIDER: n8n-sandbox
+    # n8n calls the in-cluster API over HTTP. The pod reads the API key at startup.
+    N8N_SANDBOX_SERVICE_URL: http://sandbox-api:8080
+    N8N_SANDBOX_SERVICE_API_KEY:
+      secretKeyRef:
+        name: substrate-remote-api-env
+        key: SANDBOX_API_KEYS

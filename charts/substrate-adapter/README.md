@@ -11,7 +11,7 @@ This chart installs one gRPC adapter, its ClusterIP Service on port 9443 and an 
 
 ## Install
 
-Use a fresh release name. Installing over objects managed by the manifest script can disrupt the existing runner. The example uses the same identities as the repository's Kind setup.
+Use a fresh release name. Reusing resources managed outside Helm can disrupt an active runner. The example uses the same identities as the repository's Kind setup.
 
 ```sh
 kubectl create namespace sandbox-system
@@ -53,4 +53,4 @@ kubectl -n sandbox-system get pods -l app.kubernetes.io/instance=substrate-remot
 kubectl -n sandbox-system get podcertificaterequests
 ```
 
-The readiness probe checks the TCP listener. Verify the runner is healthy in Sandbox Service and execute a command to check ATE access. For a full install and integration test in a separate Kind cluster, run `./scripts/deploy-kind.sh --helm` from the repository root.
+The readiness probe checks the TCP listener. Verify the runner is healthy in Sandbox Service and execute a command to check ATE access. For a full install and integration test in a separate Kind cluster, run `./scripts/deploy-kind.sh` from the repository root.

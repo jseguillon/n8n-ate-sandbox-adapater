@@ -1,5 +1,5 @@
 # Stock n8n 3.5.4 writes this SDK version into the offline workspace.
-FROM docker.io/n8nio/n8n-sandbox-service-sandbox@sha256:83d7cf8eb48ec0a5098f66fed2d02939490065f57e83f59a78e8fd9c0428d953
+FROM docker.io/n8nio/n8n-sandbox-service-sandbox:1.20.0@sha256:7329399137fe8e7e2b7ad88bb29d7a2b3e176cf6872edc8236b29390b4bb98f2
 
 RUN npm install --prefix /home/user/workspace --save-exact --ignore-scripts --no-audit --no-fund @n8n/workflow-sdk@1.5.2
 WORKDIR /home/user/workspace

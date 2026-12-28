@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Create a disposable Kind cluster if needed and deploy the remote-runtime workloads.
+# Deploy to a new cluster or the cluster just prepared by the Kind test.
 set -euo pipefail
 
 if ! command -v kind >/dev/null; then
@@ -16,20 +16,10 @@ cd "$root"
 : "${ATE_WORKLOAD:=substrate-remote}"
 : "${SANDBOX_IMAGE:?Set SANDBOX_IMAGE to the workspace image digest used by the ActorTemplate}"
 : "${ROUTER_ORIGIN:=https://atenet-router.ate-system.svc:443}"
-: "${RUNNER_REGISTRATION_SECRET:=substrate-remote-runner-registration}"
-: "${RUNNER_TLS_SECRET:=substrate-remote-runner-tls}"
 : "${ATE_API_ENDPOINT:=api.ate-system.svc:443}"
 : "${ATE_TOKEN_AUDIENCE:=api.ate-system.svc}"
-: "${RUNNER_ID:=substrate-remote-runner-0}"
+: "${RUNNER_ID:=sandbox-sysbox-runner-0}"
 : "${ADAPTER_IMAGE:=n8n-substrate-adapter:kind}"
-: "${RUNNER_IMAGE:=n8n-runner-remote:kind}"
-: "${KIND_IMAGE_REGISTRY:=}"
-: "${deploy_mode:=manifest}"
-: "${image_path:=n8n-ci}"
-if [[ $deploy_mode == helm && -z $KIND_IMAGE_REGISTRY ]]; then
-	echo 'Use deploy-kind.sh --helm with the Kind image registry' >&2
-	exit 1
-fi
 [[ $SANDBOX_IMAGE =~ @sha256:[a-f0-9]{64}$ ]] || {
 	echo "SANDBOX_IMAGE must be pinned by digest" >&2
 	exit 1
@@ -40,8 +30,8 @@ fi
 }
 
 export SERVICE_NS ATESPACE ACTOR_TEMPLATE ATE_WORKLOAD SANDBOX_IMAGE ROUTER_ORIGIN
-export RUNNER_REGISTRATION_SECRET RUNNER_TLS_SECRET ATE_API_ENDPOINT ATE_TOKEN_AUDIENCE RUNNER_ID ADAPTER_IMAGE RUNNER_IMAGE
-for tool in kubectl docker envsubst make; do
+export ATE_API_ENDPOINT ATE_TOKEN_AUDIENCE RUNNER_ID ADAPTER_IMAGE
+for tool in kubectl helm docker envsubst make; do
 	command -v "$tool" >/dev/null || {
 		echo "Missing required tool: $tool" >&2
 		exit 1
@@ -58,7 +48,14 @@ kubeconfig_dir=$(mktemp -d)
 trap 'rm -rf -- "$kubeconfig_dir"' EXIT
 kubeconfig="$kubeconfig_dir/config"
 if grep -Fxq -- "$KIND_CLUSTER" <<<"$kind_clusters"; then
-	kind get kubeconfig --name "$KIND_CLUSTER" >"$kubeconfig"
+	[[ ${1:-} == --prepared ]] || {
+		echo "Kind cluster $KIND_CLUSTER already exists. Use a fresh cluster." >&2
+		exit 1
+	}
+	cp "${KUBECONFIG:?Missing prepared Kind kubeconfig}" "$kubeconfig"
+elif [[ ${1:-} == --prepared ]]; then
+	echo "Prepared Kind cluster $KIND_CLUSTER is missing." >&2
+	exit 1
 else
 	printf 'Creating Kind cluster %s\n' "$KIND_CLUSTER"
 	kind create cluster --name "$KIND_CLUSTER" --kubeconfig "$kubeconfig" --wait 120s --config - <<'YAML'
@@ -73,60 +70,43 @@ runtimeConfig:
 YAML
 fi
 
-kubectl_cmd=(kubectl --kubeconfig "$kubeconfig" --context "kind-$KIND_CLUSTER")
-assets=docs/examples/substrate-remote
-namespace=$("${kubectl_cmd[@]}" get namespace --ignore-not-found "$SERVICE_NS" \
+export KIND_CLUSTER KUBECONFIG="$kubeconfig"
+context="kind-$KIND_CLUSTER"
+namespace=$(kubectl --context "$context" get namespace --ignore-not-found "$SERVICE_NS" \
 	-o 'go-template={{.metadata.name}}{{with index .metadata.labels "n8n.io/substrate-remote-setup"}} {{.}}{{end}}')
 case "$namespace" in
 '' | "$SERVICE_NS pending" | "$SERVICE_NS platform-ready")
-	KUBECONFIG="$kubeconfig" KIND_CLUSTER="$KIND_CLUSTER" KIND_IMAGE_REGISTRY="$KIND_IMAGE_REGISTRY" \
-		bash scripts/bootstrap-substrate-remote-kind.sh
+	bash scripts/bootstrap-substrate-remote-kind.sh
 	;;
 esac
-secrets=(substrate-remote-auth "$RUNNER_REGISTRATION_SECRET" "$RUNNER_TLS_SECRET")
-if [[ $deploy_mode == manifest ]]; then secrets+=(substrate-remote-tls); fi
-for secret in "${secrets[@]}"; do
-	if ! "${kubectl_cmd[@]}" -n "$SERVICE_NS" get secret "$secret" -o name >/dev/null; then
-		printf 'Cannot read Secret %s in %s on kind-%s. See README.md for Kind setup.\n' \
-			"$secret" "$SERVICE_NS" "$KIND_CLUSTER" >&2
-		exit 1
-	fi
-done
+kubectl --context "$context" -n "$SERVICE_NS" get secret substrate-remote-auth substrate-remote-api-env -o name >/dev/null
 
-KUBECONFIG="$kubeconfig" KIND_CLUSTER="$KIND_CLUSTER" python3 scripts/configure-egress.py
-make substrate-remote-images ADAPTER_IMAGE="$ADAPTER_IMAGE" RUNNER_IMAGE="$RUNNER_IMAGE"
-if [[ -n $KIND_IMAGE_REGISTRY ]]; then
-	# Use the cluster registry mirror when kind load cannot read containerd.
-	command -v crane >/dev/null || {
-		echo "Missing required tool: crane" >&2
-		exit 1
-	}
-	adapter_ref="$KIND_IMAGE_REGISTRY/$image_path/substrate-adapter:kind"
-	runner_ref="$KIND_IMAGE_REGISTRY/$image_path/runner-remote:kind"
-	docker tag "$ADAPTER_IMAGE" "$adapter_ref"
-	docker tag "$RUNNER_IMAGE" "$runner_ref"
-	docker push "$adapter_ref"
-	docker push "$runner_ref"
-	ADAPTER_IMAGE="$adapter_ref@$(crane digest "$adapter_ref")"
-	RUNNER_IMAGE="$runner_ref@$(crane digest "$runner_ref")"
-else
-	kind load docker-image --name "$KIND_CLUSTER" "$ADAPTER_IMAGE" "$RUNNER_IMAGE"
-fi
+helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager \
+	--version v1.22.0 --kube-context "$context" \
+	--namespace cert-manager --create-namespace --set crds.enabled=true --wait --timeout 5m
+kubectl --context "$context" -n "$SERVICE_NS" apply -f "docs/examples/kind/certs/sandbox-ca.yaml"
+kubectl --context "$context" -n "$SERVICE_NS" wait --for=condition=Ready --timeout=180s issuer/sandbox-ca
 
-if [[ $deploy_mode == helm ]]; then
-	helm upgrade --install substrate-remote-adapter charts/substrate-adapter \
-		--kubeconfig "$kubeconfig" --kube-context "kind-$KIND_CLUSTER" --namespace "$SERVICE_NS" \
-		--set-string image.repository="${adapter_ref%:*}" --set-string image.digest="${ADAPTER_IMAGE##*@}" \
-		--set-string runner.id="$RUNNER_ID" --set-string ate.atespace="$ATESPACE" \
-		--set-string ate.actorTemplate="$ACTOR_TEMPLATE" --set-string ate.apiEndpoint="$ATE_API_ENDPOINT" \
-		--set-string ate.tokenAudience="$ATE_TOKEN_AUDIENCE" --set-string ate.routerOrigin="$ROUTER_ORIGIN" \
-		--wait --timeout 3m
-	envsubst <"$assets/runner.yaml" >"$kubeconfig_dir/runner.yaml"
-	cp "$assets/helm-runner/kustomization.yaml" "$kubeconfig_dir/"
-	"${kubectl_cmd[@]}" -n "$SERVICE_NS" apply -k "$kubeconfig_dir"
-else
-	envsubst <"$assets/workloads.yaml" | "${kubectl_cmd[@]}" -n "$SERVICE_NS" apply -f -
-	envsubst <"$assets/runner.yaml" | "${kubectl_cmd[@]}" -n "$SERVICE_NS" apply -f -
-fi
-"${kubectl_cmd[@]}" -n "$SERVICE_NS" rollout status deployment/substrate-remote-adapter --timeout=120s
-"${kubectl_cmd[@]}" -n "$SERVICE_NS" rollout status statefulset/substrate-remote-runner --timeout=120s
+envsubst <"docs/examples/kind/n8n-sandbox-service/values.yaml" >"$kubeconfig_dir/service-values.yaml"
+helm upgrade --install sandbox oci://ghcr.io/n8n-io/n8n-sandbox-service/n8n-sandbox-service \
+	--version 0.19.11 --kube-context "$context" \
+	--namespace "$SERVICE_NS" -f "$kubeconfig_dir/service-values.yaml" --wait --timeout 3m
+
+python3 scripts/configure-egress.py
+make substrate-adapter-image ADAPTER_IMAGE="$ADAPTER_IMAGE"
+kind load docker-image --name "$KIND_CLUSTER" "$ADAPTER_IMAGE"
+
+helm upgrade --install substrate-remote-adapter charts/substrate-adapter \
+	--kube-context "$context" --namespace "$SERVICE_NS" \
+	--set-string image.repository="${ADAPTER_IMAGE%:*}" --set-string image.tag="${ADAPTER_IMAGE##*:}" \
+	--set-string runner.id="$RUNNER_ID" --set-string ate.atespace="$ATESPACE" \
+	--set-string ate.actorTemplate="$ACTOR_TEMPLATE" --set-string ate.apiEndpoint="$ATE_API_ENDPOINT" \
+	--set-string ate.tokenAudience="$ATE_TOKEN_AUDIENCE" --set-string ate.routerOrigin="$ROUTER_ORIGIN" \
+	--wait --timeout 3m
+kubectl --context "$context" -n "$SERVICE_NS" rollout status deployment/substrate-remote-adapter --timeout=120s
+
+kubectl --context "$context" -n "$SERVICE_NS" apply -f "docs/examples/kind/n8n-sandbox-service/runner-service-account.yaml"
+kubectl --context "$context" -n "$SERVICE_NS" patch statefulset sandbox-sysbox-runner \
+	--type=strategic --patch-file "docs/examples/kind/n8n-sandbox-service/runner-patch.yaml"
+kubectl --context "$context" -n "$SERVICE_NS" scale statefulset sandbox-sysbox-runner --current-replicas=0 --replicas=1
+kubectl --context "$context" -n "$SERVICE_NS" rollout status statefulset/sandbox-sysbox-runner --timeout=180s
