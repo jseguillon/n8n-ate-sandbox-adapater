@@ -292,6 +292,8 @@ if ((runner_count > 1)); then
 		api "$api_url/admin/runners" | jq -e --argjson since "$restarted_at" '[.runners[] | select(.healthy and .last_seen > $since and .capacity_total == 0 and .capacity_used == 1)] | length == 2' >/dev/null
 	}
 	wait_for 'both runners report their sandbox after adapter restart' 90 inventory_recovered
+	# A fresh capacity report can precede Kubernetes readiness on the runner HTTP port.
+	kubectl --context "$context" -n "$SERVICE_NS" rollout status statefulset/sandbox-sysbox-runner --timeout=120s
 	echo 'PASS: both runners report one sandbox after adapter restart' | tee -a "$artifacts/steps.txt"
 fi
 [[ $left != "$right" ]] || {
@@ -354,7 +356,7 @@ left_suspended() {
 }
 wait_for 'left workspace SUSPENDED via the sandbox idle sweeper' 120 left_suspended
 echo 'PASS: original Actor reached SUSPENDED'
-# Suspended workspaces still count against the runner limit.
+# Create another workspace while the first one is suspended.
 third=$(create third public)
 request exec-third -H 'Content-Type: application/json' --data '{"command":"ls","timeout_ms":10000}' "$api_url/sandboxes/$third/executions"
 jq -es 'any(.[]; .type == "exit" and .exit_code == 0)' "$artifacts/exec-third.log" >/dev/null
