@@ -11,7 +11,7 @@ This chart installs one gRPC adapter, its ClusterIP Service on port 9443 and an 
 
 ## Install
 
-Use a fresh release name. Installing over objects from a previous manual deployment can disrupt the existing runner. The example uses the same identities as the repository's Kind setup.
+Use a fresh release name. Reusing resources managed outside Helm can disrupt an active runner. The example uses the same identities as the repository's Kind setup.
 
 ```sh
 kubectl create namespace sandbox-system

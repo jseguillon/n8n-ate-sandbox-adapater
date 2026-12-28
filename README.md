@@ -60,7 +60,7 @@ make test
 
 The Kind installer creates `n8n-ate-helm` and installs the API and remote runner with the [official Sandbox Service chart 0.19.11](https://github.com/n8n-io/n8n-sandbox-service/tree/service/v1.20.0/charts/n8n-sandbox-service). The chart requests all four API and runner certificates from the [Kind cert-manager issuer](docs/examples/substrate-remote/kind-certificates.yaml). The adapter chart uses the ATE projected Service DNS certificate.
 
-The [values](docs/examples/substrate-remote/n8n-sandbox-service-values.yaml) select the official remote image, remove Sysbox scheduling and runtime requirements, and project the ATE credentials. The chart still names its non-privileged StatefulSet `sandbox-sysbox-runner`. Its pod name becomes the runner ID `sandbox-sysbox-runner-0`, which affects Actor names. Use a fresh cluster for this change.
+The [values](docs/examples/substrate-remote/n8n-sandbox-service-values.yaml) select the official remote runner image, disable Sysbox scheduling and runtime settings, and project the ATE credentials. The chart names the StatefulSet `sandbox-sysbox-runner`. The adapter uses the pod name `sandbox-sysbox-runner-0` as the runner ID when it computes Actor names.
 
 Chart 0.19.11 lacks runner ServiceAccount and security context values. The installer starts with zero runner replicas, creates the [ServiceAccount](docs/examples/substrate-remote/runner-service-account.yaml) authorized by ATE, applies [runner-patch.yaml](docs/examples/substrate-remote/runner-patch.yaml) with `kubectl patch`, then scales to one. The patch and scale are outside Helm. Recheck both before upgrading a live release. Restarting a runner can delete workspaces.
 
@@ -70,7 +70,7 @@ Keep the API, runner and workspace base on the same release. Use a fresh cluster
 
 [Dockerfile.workspace](Dockerfile.workspace) pins the official n8n sandbox image by digest and installs workflow SDK 1.5.2 for n8n 3.5.4. Match the SDK version when updating n8n. On a fresh install the script pushes the derived image to the Kind registry and passes its digest as `SANDBOX_IMAGE` to both the ActorTemplate and the runner. If you call `deploy-substrate-remote-kind.sh` directly, supply that same digest-pinned image reference.
 
-The Kind test checks offline DNS, public HTTPS and private IP denial. It installs the deployed Assistant manifest in an offline Actor, writes different files in two isolated workspaces, streams execution output, waits for an idle suspend and verifies the Actor UID and file after resume. Test workspaces are left to suspend naturally. Restarting the runner can delete its old workspaces.
+The Kind test checks offline DNS, public HTTPS and private IP denial. It installs the deployed Assistant manifest in an offline Actor, writes different files in two isolated workspaces, streams execution output, waits for an idle suspend and verifies the Actor UID and file after resume. Test workspaces are left to suspend naturally. Restarting the runner can delete its workspaces.
 
 The [official n8n chart 2.1.0](https://github.com/n8n-io/n8n-hosting/tree/v2.1.0/charts/n8n) uses [these Kind values](docs/examples/substrate-remote/n8n-values.yaml) for a single n8n 3.5.4 pod. SQLite uses a 1 GiB PVC. Keep the `n8n-encryption` Secret with the database. The sandbox API key comes from the existing Sandbox Service Secret.
 
