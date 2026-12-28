@@ -248,7 +248,10 @@ golden_ready() {
 	jq -e '.status.goldenSnapshotStatus.goldenTag.name | length > 0' <<<"$snapshot" >/dev/null
 }
 wait_for 'golden ROOTFS snapshot' 300 golden_ready
-bash scripts/deploy-substrate-remote-kind.sh --prepared
+# Use the same Kind CLI that created the nodes. Older releases cannot
+# import images into nodes with containerd config version 4.
+kind_bin=$(cd "$work/substrate" && hack/run-tool.sh --print-bin-path kind)
+PATH="${kind_bin%/*}:$PATH" bash scripts/deploy-substrate-remote-kind.sh --prepared
 k -n "$SERVICE_NS" apply -f docs/n8n.yaml
 k -n "$SERVICE_NS" rollout status deployment/n8n --timeout=300s
 k -n "$SERVICE_NS" port-forward --address 127.0.0.1 service/sandbox-api "$api_port:8080" >"$work/port-forward.log" 2>&1 &

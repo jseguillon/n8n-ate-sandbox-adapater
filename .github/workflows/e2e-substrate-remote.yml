@@ -49,7 +49,7 @@ jobs:
           echo "759c656fbd9c11e6a47784ecbeac6ad1eb16a9e76d202e51163ab78504848862  $RUNNER_TEMP/helm.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/helm.tar.gz" -C "$RUNNER_TEMP" linux-amd64/helm
           echo "$RUNNER_TEMP/linux-amd64" >> "$GITHUB_PATH"
-          go install sigs.k8s.io/kind@v0.31.0
+          go install sigs.k8s.io/kind@v0.33.0
           go install github.com/google/go-containerregistry/cmd/crane@v0.22.1
       - name: Test Helm installation, workspace routing, capacity and resume
         id: kind-test
