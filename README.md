@@ -39,7 +39,7 @@ docker pull "$ADAPTER_IMAGE"
 
 ## Try the full stack on Kind
 
-Use a Linux Docker host with Go 1.27.5, Git, Make, Helm 3, Kind 0.33.0, kubectl, crane, jq or gojq, envsubst, OpenSSL, Python 3 and curl. Allow privileged Kind nodes and reserve ports 5001 and 18081. The installer deploys ATE v1.0.1 and stock n8n 3.5.4.
+Use a Linux Docker host with Go 1.27.5, Git, Make, Helm 3, Kind 0.33.0, kubectl, Docker Buildx, sha256sum, jq or gojq, envsubst, OpenSSL, Python 3 and curl. Allow privileged Kind nodes and reserve ports 5001 and 18081. The installer deploys ATE v1.0.1 and stock n8n 3.5.4.
 
 ### Local Docker registry
 

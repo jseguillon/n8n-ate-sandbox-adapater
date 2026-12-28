@@ -14,7 +14,7 @@ ate_images=ghcr.io/agent-substrate/substrate
 k() { kubectl --kubeconfig "$KUBECONFIG" --context "$context" "$@"; }
 ate() { "$work/kubectl-ate" --kubeconfig "$KUBECONFIG" --context "$context" "$@"; }
 
-for tool in helm make git go openssl crane python3; do
+for tool in helm make git go openssl docker sha256sum python3; do
 	command -v "$tool" >/dev/null || {
 		printf 'Missing tool for Kind setup: %s\n' "$tool" >&2
 		exit 1
@@ -90,7 +90,7 @@ k create namespace "$worker_ns" --dry-run=client -o yaml |
 worker_pool=$(k -n "$worker_ns" get workerpool "$ATE_WORKLOAD" --ignore-not-found -o name)
 if [[ -z $worker_pool ]]; then
 	worker_image="$ate_images/ateworker-gvisor:$ate_version"
-	worker_image="$worker_image@$(crane digest "$worker_image")"
+	worker_digest=$(docker buildx imagetools inspect --raw "$worker_image" | sha256sum | cut -d" " -f1)
 	k -n "$worker_ns" create -f - <<YAML
 apiVersion: ate.dev/v1
 kind: WorkerPool
@@ -99,7 +99,7 @@ metadata:
   labels: {workload: "$ATE_WORKLOAD"}
 spec:
   replicas: 1
-  workerImage: "$worker_image"
+  workerImage: "$worker_image@sha256:$worker_digest"
   sandboxClasses: [{name: gvisor}]
   template:
     resources:

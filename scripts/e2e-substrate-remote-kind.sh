@@ -170,7 +170,7 @@ k create namespace "$SERVICE_NS"
 k label namespace "$SERVICE_NS" ate.dev/api-access=true
 k create namespace "$worker_ns"
 k label namespace "$worker_ns" pod-security.kubernetes.io/enforce=privileged
-worker_digest=$(crane digest "$ate_images/ateworker-gvisor:$ate_version")
+worker_digest=$(docker buildx imagetools inspect --raw "$ate_images/ateworker-gvisor:$ate_version" | sha256sum | cut -d" " -f1)
 k -n "$worker_ns" create -f - <<YAML
 apiVersion: ate.dev/v1
 kind: WorkerPool
@@ -179,7 +179,7 @@ metadata:
   labels: {workload: $ATE_WORKLOAD}
 spec:
   replicas: $worker_count
-  workerImage: $ate_images/ateworker-gvisor:$ate_version@$worker_digest
+  workerImage: $ate_images/ateworker-gvisor:$ate_version@sha256:$worker_digest
   sandboxClasses:
     - {name: gvisor}
   template:
@@ -197,7 +197,8 @@ image="localhost:5001/$image_path/workspace:smoke"
 docker build -f Dockerfile.workspace -t "$image" .
 docker push "$image"
 export SANDBOX_IMAGE
-SANDBOX_IMAGE="$image@$(crane digest "$image")"
+workspace_digest=$(docker buildx imagetools inspect --raw "$image" | sha256sum | cut -d" " -f1)
+SANDBOX_IMAGE="$image@sha256:$workspace_digest"
 api_key=$(openssl rand -hex 32)
 runner_key=$(openssl rand -hex 32)
 registration=$(openssl rand -hex 32)
