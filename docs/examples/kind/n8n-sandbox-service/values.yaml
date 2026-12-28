@@ -50,7 +50,8 @@ runner:
       nodeSelector: null
       tolerations: null
   config:
-    capacityTotal: "16"
+    # Each runner reports usage without a workspace quota.
+    capacityTotal: "0"
   extraEnv:
     - {name: SANDBOX_RUNNER_SANDBOX_KINDS, value: general}
     # Runner to adapter over gRPC. The CA verifies the server. The bearer authenticates the runner.

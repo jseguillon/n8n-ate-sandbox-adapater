@@ -239,9 +239,10 @@ printf 'X-Api-Key: %s\n' "$api_key" >"$work/api-header"
 api() { curl --noproxy '*' -fsS --max-time 180 -H @"$work/api-header" "$@"; }
 runner_ready() {
 	api "$api_url/admin/runners" 2>/dev/null |
-		jq -e --argjson count "$runner_count" '[.runners[]? | select(.healthy and (.cordoned | not))] | length == $count' >/dev/null
+		jq -e --argjson count "$runner_count" '[.runners[]? | select(.healthy and (.cordoned | not) and .capacity_total == 0)] | length == $count' >/dev/null
 }
-wait_for 'remote runner registration' 100 runner_ready
+wait_for 'healthy runners with capacity_total=0' 100 runner_ready
+echo 'PASS: all runners report capacity_total=0' | tee -a "$artifacts/steps.txt"
 
 echo '::group::Verify per-Actor routing over ATE mTLS'
 request() {
@@ -288,7 +289,7 @@ if ((runner_count > 1)); then
 	# Wait for fresh heartbeats so cached counts cannot satisfy this check.
 	restarted_at=$(date +%s)
 	inventory_recovered() {
-		api "$api_url/admin/runners" | jq -e --argjson since "$restarted_at" '[.runners[] | select(.healthy and .last_seen > $since and .capacity_used == 1)] | length == 2' >/dev/null
+		api "$api_url/admin/runners" | jq -e --argjson since "$restarted_at" '[.runners[] | select(.healthy and .last_seen > $since and .capacity_total == 0 and .capacity_used == 1)] | length == 2' >/dev/null
 	}
 	wait_for 'both runners report their sandbox after adapter restart' 90 inventory_recovered
 	echo 'PASS: both runners report one sandbox after adapter restart' | tee -a "$artifacts/steps.txt"

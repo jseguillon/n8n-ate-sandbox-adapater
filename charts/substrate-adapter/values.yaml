@@ -20,6 +20,7 @@ auth:
   tokenKey: token
 
 runner:
+  # Zero disables the shared quota. Each runner applies its own limit.
   capacity: 16
 
 ate:
