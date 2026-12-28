@@ -34,8 +34,8 @@ docker pull "$ADAPTER_IMAGE"
 
 1. Configure [destination filtering](#workspace-network-access) before connecting the runner. Provision an ATE WorkerPool and Atespace. Configure the [access policy](docs/examples/substrate-remote/access-policy.yaml) for the adapter ServiceAccount.
 2. Create the [ActorTemplate](docs/examples/substrate-remote/actor-template.yaml) with the worker selector and the same workspace image digest used by the runner. Wait for its golden tag.
-3. Configure the [adapter](charts/substrate-adapter/README.md) and [runner values](docs/examples/substrate-remote/sandbox-service-values.yaml) with the identities, Secrets and resource limits described below. Set the adapter image to the published revision. The examples use shell variable substitution.
-4. Connect the runner to your Sandbox Service API. The [Kind values](docs/examples/substrate-remote/sandbox-service-values.yaml) show the auth Secret keys and cert-manager Issuer expected by the official chart. They disable API persistence for testing.
+3. Configure the [adapter](charts/substrate-adapter/README.md) and [runner values](docs/examples/substrate-remote/n8n-sandbox-service-values.yaml) with the identities, Secrets and resource limits described below. Set the adapter image to the published revision. The examples use shell variable substitution.
+4. Connect the runner to your Sandbox Service API. The [Kind values](docs/examples/substrate-remote/n8n-sandbox-service-values.yaml) show the auth Secret keys and cert-manager Issuer expected by the official chart. They disable API persistence for testing.
 
 ## Try the full stack on Kind
 
@@ -60,7 +60,7 @@ make test
 
 The Kind installer creates `n8n-ate-helm` and installs the API and remote runner with the [official Sandbox Service chart 0.19.11](https://github.com/n8n-io/n8n-sandbox-service/tree/service/v1.20.0/charts/n8n-sandbox-service). The chart requests all four API and runner certificates from the [Kind cert-manager issuer](docs/examples/substrate-remote/kind-certificates.yaml). The adapter chart uses the ATE projected Service DNS certificate.
 
-The [values](docs/examples/substrate-remote/sandbox-service-values.yaml) select the official remote image, remove Sysbox scheduling and runtime requirements, and project the ATE credentials. The chart still names its non-privileged StatefulSet `sandbox-sysbox-runner`. Its pod name becomes the runner ID `sandbox-sysbox-runner-0`, which affects Actor names. Use a fresh cluster for this change.
+The [values](docs/examples/substrate-remote/n8n-sandbox-service-values.yaml) select the official remote image, remove Sysbox scheduling and runtime requirements, and project the ATE credentials. The chart still names its non-privileged StatefulSet `sandbox-sysbox-runner`. Its pod name becomes the runner ID `sandbox-sysbox-runner-0`, which affects Actor names. Use a fresh cluster for this change.
 
 Chart 0.19.11 lacks runner ServiceAccount and security context values. The installer starts with zero runner replicas, creates the [ServiceAccount](docs/examples/substrate-remote/runner-service-account.yaml) authorized by ATE, applies [runner-patch.yaml](docs/examples/substrate-remote/runner-patch.yaml) with `kubectl patch`, then scales to one. The patch and scale are outside Helm. Recheck both before upgrading a live release. Restarting a runner can delete workspaces.
 
@@ -91,7 +91,7 @@ To delete a cluster and its data, use `kind delete cluster --name n8n-ate-helm`.
 
 ## Deployment contract
 
-See the [runner values](docs/examples/substrate-remote/sandbox-service-values.yaml) and [adapter chart](charts/substrate-adapter/README.md). Give the adapter ServiceAccount editor access only in its own Atespace. Mount the ATE API trust bundle and projected token, a gRPC server certificate and the shared adapter token. Allow only the runner identity at router ingress. Match runner ID, CPU, memory and image digest to the adapter and template. The generated Go bindings in internal/pb come from the pinned service protocol.
+See the [runner values](docs/examples/substrate-remote/n8n-sandbox-service-values.yaml) and [adapter chart](charts/substrate-adapter/README.md). Give the adapter ServiceAccount editor access only in its own Atespace. Mount the ATE API trust bundle and projected token, a gRPC server certificate and the shared adapter token. Allow only the runner identity at router ingress. Match runner ID, CPU, memory and image digest to the adapter and template. The generated Go bindings in internal/pb come from the pinned service protocol.
 
 ## Idle suspension
 

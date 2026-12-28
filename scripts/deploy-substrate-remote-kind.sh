@@ -88,7 +88,7 @@ helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager \
 kubectl --context "$context" -n "$SERVICE_NS" apply -f "$assets/kind-certificates.yaml"
 kubectl --context "$context" -n "$SERVICE_NS" wait --for=condition=Ready --timeout=180s issuer/sandbox-ca
 
-envsubst <"$assets/sandbox-service-values.yaml" >"$kubeconfig_dir/service-values.yaml"
+envsubst <"$assets/n8n-sandbox-service-values.yaml" >"$kubeconfig_dir/service-values.yaml"
 helm upgrade --install sandbox oci://ghcr.io/n8n-io/n8n-sandbox-service/n8n-sandbox-service \
 	--version 0.19.11 --kube-context "$context" \
 	--namespace "$SERVICE_NS" -f "$kubeconfig_dir/service-values.yaml" --wait --timeout 3m
