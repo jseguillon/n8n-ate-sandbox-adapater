@@ -50,7 +50,7 @@ fi
 export SERVICE_NS=sandbox-system ATESPACE=ci-workspaces ACTOR_TEMPLATE=ci-golden-rootfs ATE_WORKLOAD=ci-n8n-workspaces
 export ATE_API_ENDPOINT=api.ate-system.svc:443 ATE_TOKEN_AUDIENCE=api.ate-system.svc
 export ROUTER_ORIGIN=https://atenet-router.ate-system.svc:443
-export RUNNER_ID=sandbox-sysbox-runner-0
+runner_id=sandbox-sysbox-runner-0
 ate_version=v1.0.1
 ate_images=ghcr.io/agent-substrate/substrate
 worker_ns=sandbox-workers
@@ -235,7 +235,7 @@ printf 'X-Api-Key: %s\n' "$api_key" >"$work/api-header"
 api() { curl --noproxy '*' -fsS --max-time 180 -H @"$work/api-header" "$@"; }
 runner_ready() {
 	api "$api_url/admin/runners" 2>/dev/null |
-		jq -e --arg runner "$RUNNER_ID" 'any(.runners[]?; .id == $runner and .healthy and (.cordoned | not))' >/dev/null
+		jq -e --arg runner "$runner_id" 'any(.runners[]?; .id == $runner and .healthy and (.cordoned | not))' >/dev/null
 }
 wait_for 'remote runner registration' 100 runner_ready
 
@@ -316,9 +316,9 @@ jq -es --arg marker "$left_marker" '([.[] | select(.type == "stdout") | .data] |
 		exit 1
 	}
 echo 'PASS: streamed exec for the left workspace'
-# The runner header uses the deterministic per-runner Actor name. Observe the
+# The runner header uses the deterministic Actor name. Observe the
 # Actor in ATE as well as the Sandbox Service status to prove a real suspend.
-prefix=$(printf '%s' "$ATESPACE/$ACTOR_TEMPLATE/$RUNNER_ID" | sha256sum | cut -c1-16)
+prefix=$(printf '%s' "$ATESPACE/$ACTOR_TEMPLATE" | sha256sum | cut -c1-16)
 left_actor="nr-$prefix-$left"
 actor() { ate get actor "$left_actor" --atespace "$ATESPACE" -o json; }
 actor >"$artifacts/actor-before.json"

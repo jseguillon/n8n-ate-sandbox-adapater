@@ -9,9 +9,8 @@
   "properties": {
     "runner": {
       "type": "object",
-      "required": ["id", "capacity"],
+      "required": ["capacity"],
       "properties": {
-        "id": {"$ref": "#/definitions/text"},
         "capacity": {"type": "integer", "minimum": 1, "maximum": 2147483647}
       }
     },

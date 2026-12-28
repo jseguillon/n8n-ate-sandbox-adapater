@@ -1,6 +1,6 @@
 # Agent Substrate adapter for n8n Sandbox Service
 
-This chart installs one gRPC adapter, its ClusterIP Service on port 9443 and an optional ServiceAccount. The Helm release name is the Service name. Use one release per remote runner. The adapter serializes workspace changes in memory, so upgrades use the Recreate strategy.
+This chart installs one gRPC adapter, its ClusterIP Service on port 9443 and an optional ServiceAccount. The Helm release name is the Service name. Runners in the same trust domain can share a release. The adapter serializes workspace changes in memory, so upgrades use the Recreate strategy.
 
 ## Prerequisites
 
@@ -11,7 +11,7 @@ This chart installs one gRPC adapter, its ClusterIP Service on port 9443 and an 
 
 ## Install
 
-Use a fresh release name. Reusing resources managed outside Helm can disrupt an active runner. The example uses the same identities as the repository's Kind setup.
+Use a fresh Atespace and release name. Set `image.tag` or `image.digest` to an adapter build with shared runner support. Reusing resources managed outside Helm can disrupt an active runner. The example uses the same identities as the repository's Kind setup.
 
 ```sh
 kubectl create namespace sandbox-system
@@ -19,12 +19,12 @@ kubectl label namespace sandbox-system ate.dev/api-access=true
 openssl rand -hex 32 | tr -d '\n' | kubectl -n sandbox-system create secret generic substrate-remote-auth --from-file=token=/dev/stdin
 helm upgrade --install substrate-remote-adapter ./charts/substrate-adapter \
   --namespace sandbox-system --wait --timeout 3m \
+  --set-string image.tag="${ADAPTER_TAG:?Set the shared runner image tag}" \
   --set-string ate.atespace=ci-workspaces \
-  --set-string ate.actorTemplate=ci-golden-rootfs \
-  --set-string runner.id=substrate-remote-runner-0
+  --set-string ate.actorTemplate=ci-golden-rootfs
 ```
 
-Skip creation of resources you already provisioned. The [values](values.yaml) support existing identities through `serviceAccount.create=false` and `serviceAccount.name`, private registries through `imagePullSecrets`, and an immutable image through `image.digest`. The default tag is the tested commit in Chart.yaml. Keep `runner.capacity` aligned with the runner. Set `ate.previousActorTemplate` only during a [template migration](https://github.com/jseguillon/n8n-ate-sandbox-adapater#golden-rootfs-snapshots).
+Skip creation of resources you already provisioned. The [values](values.yaml) support existing identities through `serviceAccount.create=false` and `serviceAccount.name`, private registries through `imagePullSecrets`, and an immutable image through `image.digest`. The default tag is the tested commit in Chart.yaml. The `runner.capacity` limit applies across all runners. Set `ate.previousActorTemplate` only during a [template migration](https://github.com/jseguillon/n8n-ate-sandbox-adapater#golden-rootfs-snapshots).
 
 ## Identity and rotation
 

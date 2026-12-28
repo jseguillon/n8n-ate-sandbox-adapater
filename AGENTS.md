@@ -11,7 +11,7 @@ This repository ships the Go gRPC adapter for the n8n Sandbox Service remote run
 
 ## Runtime invariants
 
-- Validate the runner ID, Atespace, template, image digest and Actor ownership. Keep operations retry-safe. Changing the template name changes the Actor prefix. Follow the README migration instructions for existing workspaces.
+- Validate the sandbox UUID, Atespace, template, image digest and Actor ownership. Keep operations retry-safe. Changing the template name changes the Actor prefix. Follow the README migration instructions for existing workspaces.
 - Require a ready golden ROOTFS snapshot before advertising readiness or creating workspaces. Suspend running Actors synchronously. Resume guarantees files only. The router uses port 80, so the template drops all capabilities and adds only NET_BIND_SERVICE.
 - Match CPU and memory to the template. The adapter accepts the runner's default 256 PID request without per-Actor enforcement. There is no PID policy flag or trusted-environment startup flag.
 - Use the runner's native egress choice. Offline Actors keep their original names and empty rules. Public Actors use the `web-` prefix with HTTP 80 and TLS passthrough 443. Preserve mode across retries and resume. Keep blocked-cidrs.txt aligned with the pinned runner and verify the dedicated ATE resolved address filter after upgrades.

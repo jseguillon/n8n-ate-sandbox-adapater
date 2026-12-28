@@ -53,8 +53,6 @@ spec:
           env:
             - name: SUBSTRATE_ADAPTER_CAPACITY
               value: {{ .Values.runner.capacity | quote }}
-            - name: SUBSTRATE_ADAPTER_RUNNER_ID
-              value: {{ .Values.runner.id | quote }}
             - name: SUBSTRATE_ATESPACE
               value: {{ .Values.ate.atespace | quote }}
             - name: SUBSTRATE_ACTOR_TEMPLATE

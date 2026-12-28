@@ -60,7 +60,7 @@ make test
 
 The Kind installer creates `n8n-ate-helm` and installs the API and remote runner with the [official Sandbox Service chart 0.19.11](https://github.com/n8n-io/n8n-sandbox-service/tree/service/v1.20.0/charts/n8n-sandbox-service). The chart requests all four API and runner certificates from the [Kind cert-manager issuer](docs/examples/kind/certs/sandbox-ca.yaml). The adapter chart uses the ATE projected Service DNS certificate.
 
-The [values](docs/examples/kind/n8n-sandbox-service/values.yaml) select the official remote runner image, disable Sysbox scheduling and runtime settings, and project the ATE credentials. The chart names the StatefulSet `sandbox-sysbox-runner`. The adapter uses the pod name `sandbox-sysbox-runner-0` as the runner ID when it computes Actor names.
+The [values](docs/examples/kind/n8n-sandbox-service/values.yaml) select the official remote runner image, disable Sysbox scheduling and runtime settings, and project the ATE credentials. The chart names the StatefulSet `sandbox-sysbox-runner`. The registration test checks the pod name `sandbox-sysbox-runner-0`. Actor names use the Atespace, template and sandbox UUID.
 
 Chart 0.19.11 lacks runner ServiceAccount and security context values. The installer starts with zero runner replicas, creates the [ServiceAccount](docs/examples/kind/n8n-sandbox-service/runner-service-account.yaml) authorized by ATE, applies [runner-patch.yaml](docs/examples/kind/n8n-sandbox-service/runner-patch.yaml) with `kubectl patch`, then scales to one. The patch and scale are outside Helm. Recheck both before upgrading a live release. Restarting a runner can delete workspaces.
 
@@ -89,9 +89,15 @@ Use `kubectl -n sandbox-system get pods` and `kubectl -n sandbox-system logs sts
 
 To delete a cluster and its data, use `kind delete cluster --name n8n-ate-helm`. Keep the registry while another cluster uses it. Deleting the Kind cluster also removes its local SQLite storage.
 
+## Shared runners
+
+Use one adapter per trusted Atespace and template. Any authenticated runner can address a sandbox in that scope by UUID. The adapter checks the template and egress policy. It stores creation labels in memory only for list filters. After an adapter restart, existing Actors remain accessible and count towards shared capacity. Filtered lists omit Actors whose labels are unknown, so a runner can undercount or miss cleanup.
+
+Actor names no longer include the runner in their hash. Keep the old deployment serving existing workspaces until they drain. Use a fresh Atespace for new workspaces. An in-place upgrade cannot discover old names.
+
 ## Deployment contract
 
-See the [runner values](docs/examples/kind/n8n-sandbox-service/values.yaml) and [adapter chart](charts/substrate-adapter/README.md). Give the adapter ServiceAccount editor access only in its own Atespace. Mount the ATE API trust bundle and projected token, a gRPC server certificate and the shared adapter token. Allow only the runner identity at router ingress. Match runner ID, CPU, memory and image digest to the adapter and template. The generated Go bindings in internal/pb come from the pinned service protocol.
+See the [runner values](docs/examples/kind/n8n-sandbox-service/values.yaml) and [adapter chart](charts/substrate-adapter/README.md). Give the adapter ServiceAccount editor access only in its own Atespace. Mount the ATE API trust bundle and projected token, a gRPC server certificate and the shared adapter token. Allow only the runner identity at router ingress. Match CPU, memory and image digest to the adapter and template. The generated Go bindings in internal/pb come from the pinned service protocol.
 
 ## Idle suspension
 

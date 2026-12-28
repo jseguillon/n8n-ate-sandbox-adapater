@@ -20,7 +20,6 @@ auth:
   tokenKey: token
 
 runner:
-  id: substrate-remote-runner-0
   capacity: 16
 
 ate:
