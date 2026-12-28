@@ -55,7 +55,7 @@ docker pull "$ADAPTER_IMAGE"
 
 ## Try the full stack on Kind
 
-Use a Linux Docker host with Go 1.27.5, Git, Make, Helm 3, Kind, kubectl, crane, jq or gojq, envsubst, OpenSSL, Python 3 and curl. Allow privileged Kind nodes and reserve ports 5001 and 18080. Kubernetes pulls the API and remote runner directly from Docker Hub by digest. Docker builds the adapter and derived workspace locally. It installs ATE v1.0.1 and stock n8n 3.5.4.
+Use a Linux Docker host with Go 1.27.5, Git, Make, Helm 3, Kind, kubectl, crane, jq or gojq, envsubst, OpenSSL, Python 3 and curl. Allow privileged Kind nodes and reserve ports 5001 and 18080. Kubernetes pulls the API and remote runner from Docker Hub by release tag. Docker builds the adapter and derived workspace locally. It installs ATE v1.0.1 and stock n8n 3.5.4.
 
 ```sh
 make test
