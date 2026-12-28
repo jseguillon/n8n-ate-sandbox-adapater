@@ -47,7 +47,7 @@ fi
 	echo "ATE_WORKER_COUNT must be a positive integer" >&2
 	exit 1
 }
-export SERVICE_NS=sandbox-system ATESPACE=ci-workspaces ACTOR_TEMPLATE=ci-golden-rootfs ATE_WORKLOAD=ci-n8n-workspaces
+export SERVICE_NS=sandbox-system ATESPACE=n8n-workspaces ACTOR_TEMPLATE=ci-golden-rootfs ATE_WORKLOAD=ci-n8n-workspaces
 export ATE_API_ENDPOINT=api.ate-system.svc:443 ATE_TOKEN_AUDIENCE=api.ate-system.svc
 export ROUTER_ORIGIN=https://atenet-router.ate-system.svc:443
 runner_count=1

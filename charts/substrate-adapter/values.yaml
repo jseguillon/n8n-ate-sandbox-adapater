@@ -23,7 +23,7 @@ runner:
   capacity: 16
 
 ate:
-  atespace: ci-workspaces
+  atespace: n8n-workspaces
   actorTemplate: ci-golden-rootfs
   previousActorTemplate: ""
   # The adapter calls the ATE control API over TLS and reads the token for each RPC.

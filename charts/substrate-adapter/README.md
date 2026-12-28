@@ -19,7 +19,7 @@ kubectl label namespace sandbox-system ate.dev/api-access=true
 openssl rand -hex 32 | tr -d '\n' | kubectl -n sandbox-system create secret generic substrate-remote-auth --from-file=token=/dev/stdin
 helm upgrade --install substrate-remote-adapter ./charts/substrate-adapter \
   --namespace sandbox-system --wait --timeout 3m \
-  --set-string ate.atespace=ci-workspaces \
+  --set-string ate.atespace=n8n-workspaces \
   --set-string ate.actorTemplate=ci-golden-rootfs
 ```
 
