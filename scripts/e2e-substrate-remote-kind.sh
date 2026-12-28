@@ -58,12 +58,10 @@ fi
 export SERVICE_NS=sandbox-system ATESPACE=ci-workspaces ACTOR_TEMPLATE=ci-golden-rootfs ATE_WORKLOAD=ci-n8n-workspaces
 export ATE_API_ENDPOINT=api.ate-system.svc:443 ATE_TOKEN_AUDIENCE=api.ate-system.svc
 export ROUTER_ORIGIN=https://atenet-router.ate-system.svc:443
-export RUNNER_REGISTRATION_SECRET=runner-ci-registration RUNNER_TLS_SECRET=runner-ci-tls
-export RUNNER_ID=substrate-remote-runner-0
+export RUNNER_ID=sandbox-sysbox-runner-0
 ate_version=v1.0.1
 ate_images=ghcr.io/agent-substrate/substrate
 worker_ns=sandbox-workers
-api_dns="sandbox-api.$SERVICE_NS.svc"
 
 context="kind-$KIND_CLUSTER"
 forward_pid=
@@ -82,7 +80,7 @@ cleanup() {
 		if ((code != 0)); then
 			k get pods -A -o wide || true
 			k -n "$SERVICE_NS" logs deployment/substrate-remote-adapter --tail=80 || true
-			k -n "$SERVICE_NS" logs statefulset/substrate-remote-runner --tail=80 || true
+			k -n "$SERVICE_NS" logs statefulset/sandbox-sysbox-runner --tail=80 || true
 			k -n ate-system get svc,pods -o wide || true
 		fi
 		$local_run || kind delete cluster --name "$KIND_CLUSTER" --kubeconfig "$KUBECONFIG" || true
@@ -99,7 +97,7 @@ collect_diagnostics() {
 		timeout 90s kind export logs "$artifacts/kind" --name "$KIND_CLUSTER" >"$artifacts/kind-export.log" 2>&1 || true
 		k get pods -A -o wide >"$artifacts/pods.txt" 2>&1 || true
 		k get events -A --sort-by=.metadata.creationTimestamp >"$artifacts/events.txt" 2>&1 || true
-		for workload in deployment/sandbox-api deployment/substrate-remote-adapter statefulset/substrate-remote-runner; do
+		for workload in deployment/sandbox-api deployment/substrate-remote-adapter statefulset/sandbox-sysbox-runner; do
 			k -n "$SERVICE_NS" logs "$workload" --all-containers=true --timestamps >"$artifacts/${workload#*/}.log" 2>&1 || true
 		done
 		k -n ate-system logs deployment/atenet-router --all-containers=true --timestamps >"$artifacts/atenet-router.log" 2>&1 || true
@@ -215,26 +213,17 @@ runner_key=$(openssl rand -hex 32)
 registration=$(openssl rand -hex 32)
 adapter_key=$(openssl rand -hex 32)
 printf '%s' "$adapter_key" | k -n "$SERVICE_NS" create secret generic substrate-remote-auth --from-file=token=/dev/stdin
-cat >"$work/runner.env" <<ENV
-SANDBOX_RUNNER_API_KEYS=$runner_key
-SANDBOX_RUNNER_API_GRPC_ADDR=$api_dns:9090
-SANDBOX_RUNNER_REGISTRATION_TOKEN=$registration
-SANDBOX_RUNNER_REGISTRATION_GRPC_CA_FILE=/runner-tls/ca.crt
-SANDBOX_RUNNER_REGISTRATION_GRPC_CERT_FILE=/runner-tls/grpc-client.crt
-SANDBOX_RUNNER_REGISTRATION_GRPC_KEY_FILE=/runner-tls/grpc-client.key
-SANDBOX_RUNNER_CONTROL_GRPC_TLS_CERT_FILE=/runner-tls/control-grpc-server.crt
-SANDBOX_RUNNER_CONTROL_GRPC_TLS_KEY_FILE=/runner-tls/control-grpc-server.key
-SANDBOX_RUNNER_CONTROL_GRPC_TLS_CLIENT_CA_FILE=/runner-tls/ca.crt
-ENV
 cat >"$work/api.env" <<ENV
 SANDBOX_API_KEYS=$api_key
 SANDBOX_API_RUNNER_API_KEY=$runner_key
 SANDBOX_API_RUNNER_REGISTRATION_TOKEN=$registration
 ENV
-k -n "$SERVICE_NS" create secret generic "$RUNNER_REGISTRATION_SECRET" --from-env-file="$work/runner.env"
 k -n "$SERVICE_NS" create secret generic api-ci-env --from-env-file="$work/api.env"
+export ADAPTER_CA_FILE=/ate/adapter-ca.crt
+if [[ ${deploy_mode:-manifest} == helm ]]; then ADAPTER_CA_FILE=/ate/ca.crt; fi
+envsubst <"$assets/sandbox-service-values.yaml" >"$work/service-values.yaml"
 helm upgrade --install sandbox oci://ghcr.io/n8n-io/n8n-sandbox-service/n8n-sandbox-service --version 0.19.11 --kube-context "$context" -n "$SERVICE_NS" \
-	-f "$assets/sandbox-service-values.yaml" --set auth.existingSecret=api-ci-env \
+	-f "$work/service-values.yaml" --set auth.existingSecret=api-ci-env \
 	--set-string api.config.idleStopAfter=18s,api.config.idleSweepInterval=2s \
 	--set-string 'api.extraEnv[0].name=SANDBOX_API_ACTIVITY_WRITE_INTERVAL,api.extraEnv[0].value=1s' \
 	--wait --timeout 3m

@@ -1,0 +1,21 @@
+# Chart 0.19.11 exposes neither the runner ServiceAccount nor these security contexts.
+spec:
+  template:
+    spec:
+      # Required here. ATE Router authorizes the SPIFFE ID of this ServiceAccount.
+      serviceAccountName: substrate-remote-runner
+      # Hardening. The runner needs its projected certificate, not an API token.
+      automountServiceAccountToken: false
+      securityContext:
+        # File access. Share the projected key and data volume with the image's
+        # primary group (GID 101). The remote protocol does not specify a GID.
+        fsGroup: 101
+        # Hardening. Refuse root images and use the runtime's syscall filter.
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: runner
+          # Hardening. ATE runs the workloads, so this process needs no Linux capabilities.
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}

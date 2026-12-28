@@ -25,26 +25,3 @@ metadata:
 spec:
   ca:
     secretName: sandbox-ca
----
-apiVersion: cert-manager.io/v1
-kind: Certificate
-metadata:
-  name: runner-registration
-spec:
-  secretName: ${RUNNER_TLS_SECRET}-registration
-  issuerRef:
-    name: sandbox-ca
-  commonName: substrate-remote-runner
-  usages: [client auth]
----
-apiVersion: cert-manager.io/v1
-kind: Certificate
-metadata:
-  name: runner-control
-spec:
-  secretName: ${RUNNER_TLS_SECRET}-control
-  issuerRef:
-    name: sandbox-ca
-  dnsNames:
-    - substrate-remote-runner-0.substrate-remote-runner.${SERVICE_NS}.svc
-  usages: [server auth]

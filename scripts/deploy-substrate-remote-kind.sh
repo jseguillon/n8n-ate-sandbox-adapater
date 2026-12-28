@@ -16,11 +16,9 @@ cd "$root"
 : "${ATE_WORKLOAD:=substrate-remote}"
 : "${SANDBOX_IMAGE:?Set SANDBOX_IMAGE to the workspace image digest used by the ActorTemplate}"
 : "${ROUTER_ORIGIN:=https://atenet-router.ate-system.svc:443}"
-: "${RUNNER_REGISTRATION_SECRET:=substrate-remote-runner-registration}"
-: "${RUNNER_TLS_SECRET:=substrate-remote-runner-tls}"
 : "${ATE_API_ENDPOINT:=api.ate-system.svc:443}"
 : "${ATE_TOKEN_AUDIENCE:=api.ate-system.svc}"
-: "${RUNNER_ID:=substrate-remote-runner-0}"
+: "${RUNNER_ID:=sandbox-sysbox-runner-0}"
 : "${ADAPTER_IMAGE:=n8n-substrate-adapter:kind}"
 : "${deploy_mode:=manifest}"
 [[ $SANDBOX_IMAGE =~ @sha256:[a-f0-9]{64}$ ]] || {
@@ -33,7 +31,7 @@ cd "$root"
 }
 
 export SERVICE_NS ATESPACE ACTOR_TEMPLATE ATE_WORKLOAD SANDBOX_IMAGE ROUTER_ORIGIN
-export RUNNER_REGISTRATION_SECRET RUNNER_TLS_SECRET ATE_API_ENDPOINT ATE_TOKEN_AUDIENCE RUNNER_ID ADAPTER_IMAGE
+export ATE_API_ENDPOINT ATE_TOKEN_AUDIENCE RUNNER_ID ADAPTER_IMAGE
 for tool in kubectl docker envsubst make; do
 	command -v "$tool" >/dev/null || {
 		echo "Missing required tool: $tool" >&2
@@ -83,7 +81,7 @@ case "$namespace" in
 		bash scripts/bootstrap-substrate-remote-kind.sh
 	;;
 esac
-secrets=(substrate-remote-auth "$RUNNER_REGISTRATION_SECRET" "${RUNNER_TLS_SECRET}-registration" "${RUNNER_TLS_SECRET}-control")
+secrets=(substrate-remote-auth)
 if [[ $deploy_mode == manifest ]]; then secrets+=(substrate-remote-tls); fi
 for secret in "${secrets[@]}"; do
 	if ! "${kubectl_cmd[@]}" -n "$SERVICE_NS" get secret "$secret" -o name >/dev/null; then
@@ -105,12 +103,13 @@ if [[ $deploy_mode == helm ]]; then
 		--set-string ate.actorTemplate="$ACTOR_TEMPLATE" --set-string ate.apiEndpoint="$ATE_API_ENDPOINT" \
 		--set-string ate.tokenAudience="$ATE_TOKEN_AUDIENCE" --set-string ate.routerOrigin="$ROUTER_ORIGIN" \
 		--wait --timeout 3m
-	envsubst <"$assets/runner.yaml" >"$kubeconfig_dir/runner.yaml"
-	cp "$assets/helm-runner/kustomization.yaml" "$kubeconfig_dir/"
-	"${kubectl_cmd[@]}" -n "$SERVICE_NS" apply -k "$kubeconfig_dir"
 else
 	envsubst <"$assets/workloads.yaml" | "${kubectl_cmd[@]}" -n "$SERVICE_NS" apply -f -
-	envsubst <"$assets/runner.yaml" | "${kubectl_cmd[@]}" -n "$SERVICE_NS" apply -f -
 fi
 "${kubectl_cmd[@]}" -n "$SERVICE_NS" rollout status deployment/substrate-remote-adapter --timeout=120s
-"${kubectl_cmd[@]}" -n "$SERVICE_NS" rollout status statefulset/substrate-remote-runner --timeout=120s
+
+runner=("${kubectl_cmd[@]}" -n "$SERVICE_NS")
+"${runner[@]}" apply -f "$assets/runner-service-account.yaml"
+"${runner[@]}" patch statefulset sandbox-sysbox-runner --type=strategic --patch-file "$assets/runner-patch.yaml"
+"${runner[@]}" scale statefulset sandbox-sysbox-runner --current-replicas=0 --replicas=1
+"${runner[@]}" rollout status statefulset/sandbox-sysbox-runner --timeout=180s

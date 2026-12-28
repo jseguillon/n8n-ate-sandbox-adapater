@@ -119,27 +119,15 @@ if ! ate --preview get actor-template "$ACTOR_TEMPLATE" --atespace "$ATESPACE" >
 fi
 
 bash scripts/install-kind-certificates.sh
-required_secrets=(substrate-remote-auth "$RUNNER_REGISTRATION_SECRET" substrate-remote-api-env)
+required_secrets=(substrate-remote-auth substrate-remote-api-env)
 existing_secrets=$(k -n "$SERVICE_NS" get secret "${required_secrets[@]}" --ignore-not-found -o name)
 if [[ $(printf '%s\n' "$existing_secrets" | grep -c '^secret/' || true) != "${#required_secrets[@]}" ]]; then
-	api_dns="sandbox-api.$SERVICE_NS.svc"
 
 	api_key=$(openssl rand -hex 32)
 	runner_key=$(openssl rand -hex 32)
 	registration=$(openssl rand -hex 32)
 	adapter_token=$(openssl rand -hex 32)
 	printf '%s' "$adapter_token" >"$work/adapter-token"
-	cat >"$work/runner.env" <<ENV
-SANDBOX_RUNNER_API_KEYS=$runner_key
-SANDBOX_RUNNER_API_GRPC_ADDR=$api_dns:9090
-SANDBOX_RUNNER_REGISTRATION_TOKEN=$registration
-SANDBOX_RUNNER_REGISTRATION_GRPC_CA_FILE=/runner-tls/ca.crt
-SANDBOX_RUNNER_REGISTRATION_GRPC_CERT_FILE=/runner-tls/grpc-client.crt
-SANDBOX_RUNNER_REGISTRATION_GRPC_KEY_FILE=/runner-tls/grpc-client.key
-SANDBOX_RUNNER_CONTROL_GRPC_TLS_CERT_FILE=/runner-tls/control-grpc-server.crt
-SANDBOX_RUNNER_CONTROL_GRPC_TLS_KEY_FILE=/runner-tls/control-grpc-server.key
-SANDBOX_RUNNER_CONTROL_GRPC_TLS_CLIENT_CA_FILE=/runner-tls/ca.crt
-ENV
 	cat >"$work/api.env" <<ENV
 SANDBOX_API_KEYS=$api_key
 SANDBOX_API_RUNNER_API_KEY=$runner_key
@@ -150,12 +138,14 @@ ENV
 			k -n "$SERVICE_NS" apply --server-side -f -
 	}
 	install_secret substrate-remote-auth --from-file=token="$work/adapter-token"
-	install_secret "$RUNNER_REGISTRATION_SECRET" --from-env-file="$work/runner.env"
 	install_secret substrate-remote-api-env --from-env-file="$work/api.env"
 fi
 
+export ADAPTER_CA_FILE=/ate/adapter-ca.crt
+if [[ ${deploy_mode:-manifest} == helm ]]; then ADAPTER_CA_FILE=/ate/ca.crt; fi
+envsubst <"$assets/sandbox-service-values.yaml" >"$work/service-values.yaml"
 helm upgrade --install sandbox oci://ghcr.io/n8n-io/n8n-sandbox-service/n8n-sandbox-service --version 0.19.11 --kube-context "$context" -n "$SERVICE_NS" \
-	-f "$assets/sandbox-service-values.yaml" --wait --timeout 3m
+	-f "$work/service-values.yaml" --wait --timeout 3m
 
 worker_ready() {
 	local workers

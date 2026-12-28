@@ -1,7 +1,6 @@
 fullnameOverride: sandbox
-# The chart's in-cluster runner uses Docker-in-Docker. ATE uses runner.yaml.
 dataPlane:
-  mode: external
+  mode: in-cluster
 
 auth:
   existingSecret: substrate-remote-api-env
@@ -9,6 +8,7 @@ auth:
     apiKeys: SANDBOX_API_KEYS
     runnerRegistrationToken: SANDBOX_API_RUNNER_REGISTRATION_TOKEN
     runnerApiKey: SANDBOX_API_RUNNER_API_KEY
+    runnerApiKeys: SANDBOX_API_RUNNER_API_KEY
 
 tls:
   mode: certManager
@@ -18,8 +18,55 @@ tls:
       kind: Issuer
 
 api:
-  image:
-    repository: docker.io/n8nio/n8n-sandbox-service-api
-    tag: "1.20.0"
   persistence:
     enabled: false
+
+runner:
+  # The installer patches the pod identity before scaling up.
+  replicaCount: 0
+  image:
+    repository: n8nio/n8n-sandbox-service-runner-remote
+  # The non-privileged template is named sysbox even with the remote image.
+  sysbox:
+    runtime:
+      runtimeClassName: ""
+      hostUsers: null
+    scheduling:
+      nodeSelector: null
+      tolerations: null
+  config:
+    capacityTotal: "16"
+  extraEnv:
+    - {name: SANDBOX_RUNNER_SANDBOX_KINDS, value: general}
+    - {name: SANDBOX_RUNNER_REMOTE_ADAPTER_ADDR, value: "substrate-remote-adapter.$(POD_NAMESPACE).svc:9443"}
+    - name: SANDBOX_RUNNER_REMOTE_ADAPTER_TOKEN
+      valueFrom:
+        secretKeyRef: {name: substrate-remote-auth, key: token}
+    - {name: SANDBOX_RUNNER_REMOTE_ADAPTER_CA_FILE, value: "${ADAPTER_CA_FILE}"}
+    - {name: SANDBOX_RUNNER_REMOTE_SANDBOX_IMAGE, value: "${SANDBOX_IMAGE}"}
+    - {name: SANDBOX_RUNNER_REMOTE_DAEMON_CA_FILE, value: /ate/ca.crt}
+    - {name: SANDBOX_RUNNER_REMOTE_DAEMON_CERT_FILE, value: /ate/bundle.pem}
+    - {name: SANDBOX_RUNNER_REMOTE_DAEMON_KEY_FILE, value: /ate/bundle.pem}
+  extraVolumeMounts:
+    - {name: identity, mountPath: /ate, readOnly: true}
+    - {name: data, mountPath: /var/sandboxes}
+  extraVolumes:
+    - name: data
+      emptyDir: {}
+    - name: identity
+      projected:
+        sources:
+          - clusterTrustBundle:
+              signerName: servicedns.podcert.ate.dev/identity
+              labelSelector: {matchLabels: {podcert.ate.dev/canarying: live}}
+              path: ca.crt
+          - podCertificate:
+              signerName: podidentity.podcert.ate.dev/identity
+              credentialBundlePath: bundle.pem
+              keyType: ECDSAP256
+          # Only the manifest deployment uses a cert-manager adapter certificate.
+          - secret:
+              name: substrate-remote-tls
+              optional: true
+              items:
+                - {key: ca.crt, path: adapter-ca.crt}
