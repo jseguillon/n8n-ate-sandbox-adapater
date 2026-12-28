@@ -89,9 +89,20 @@ kubectl --context "$context" -n "$SERVICE_NS" apply -f "$assets/kind-certificate
 kubectl --context "$context" -n "$SERVICE_NS" wait --for=condition=Ready --timeout=180s issuer/sandbox-ca
 
 envsubst <"$assets/n8n-sandbox-service-values.yaml" >"$kubeconfig_dir/service-values.yaml"
+# Limit the short retention window to a disposable GitHub-hosted cluster.
+if [[ ${RUNNER_ENVIRONMENT:-} == github-hosted && $KIND_CLUSTER == n8n-remote-* ]]; then
+	cat >"$kubeconfig_dir/idle-test.yaml" <<YAML
+api:
+  config:
+    idleDeleteAfter: 75s
+    idleDeleteSafetyBuffer: 5s
+YAML
+else
+	echo '{}' >"$kubeconfig_dir/idle-test.yaml"
+fi
 helm upgrade --install sandbox oci://ghcr.io/n8n-io/n8n-sandbox-service/n8n-sandbox-service \
 	--version 0.19.11 --kube-context "$context" \
-	--namespace "$SERVICE_NS" -f "$kubeconfig_dir/service-values.yaml" --wait --timeout 3m
+	--namespace "$SERVICE_NS" -f "$kubeconfig_dir/service-values.yaml" -f "$kubeconfig_dir/idle-test.yaml" --wait --timeout 3m
 
 python3 scripts/configure-egress.py
 make substrate-adapter-image ADAPTER_IMAGE="$ADAPTER_IMAGE"

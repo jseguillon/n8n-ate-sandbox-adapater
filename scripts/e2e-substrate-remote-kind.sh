@@ -359,3 +359,34 @@ check_file read-right-after-resume "$right" "$right_marker"
 
 echo 'PASS: isolated workspace routing, streamed exec, suspend/resume with the same Actor and file.'
 echo '::endgroup::'
+
+if $local_run; then
+	exit 0
+fi
+
+echo '::group::Verify automatic deletion after idle suspension'
+last_read=$SECONDS
+all_stopped() {
+	ate get actors --atespace "$ATESPACE" -o json |
+		jq -e --arg uid "$left_uid" '(.actors | length) == 3 and any(.actors[]; .metadata.uid == $uid) and all(.actors[]; .status.state == "ACTOR_STATE_SUSPENDED")' >/dev/null
+}
+wait_for 'all three Actors suspended' 70 all_stopped
+echo "PASS: three suspended Actors after $((SECONDS - last_read))s" | tee -a "$artifacts/steps.txt"
+
+# Observe the API without running commands that reset the idle clock.
+all_deleted() {
+	local sandbox_id status
+	for sandbox_id in "$left" "$right" "$third"; do
+		status=$(curl --noproxy '*' -sS --max-time 10 -H @"$work/api-header" -o /dev/null -w '%{http_code}' "$api_url/sandboxes/$sandbox_id") || return 1
+		[[ $status == 404 ]] || return 1
+	done
+	ate get actors --atespace "$ATESPACE" -o json | jq -e 'type == "object" and (.actors | length) == 0' >/dev/null || return 1
+	api "$api_url/admin/runners" | jq -e --arg runner "$RUNNER_ID" 'any(.runners[]; .id == $runner and .healthy and .capacity_used == 0 and .capacity_stopped == 0)' >/dev/null
+}
+wait_for 'three API 404s, empty Atespace and free runner slots' 150 all_deleted
+events=$(kubectl --context "$context" -n "$SERVICE_NS" logs deployment/sandbox-api | grep 'sandbox deleted' | grep idle)
+for sandbox_id in "$left" "$right" "$third"; do
+	grep -Fq "$sandbox_id" <<<"$events"
+done
+echo "PASS: three idle deletions, HTTP 404 for each, no Actors and zero used slots after $((SECONDS - last_read))s" | tee -a "$artifacts/steps.txt"
+echo '::endgroup::'
