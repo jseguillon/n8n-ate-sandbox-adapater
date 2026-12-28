@@ -61,7 +61,7 @@ Use a Linux Docker host with Go 1.27.5, Git, Make, Helm 3, Kind, kubectl, crane,
 
 Both Kind variants use **one extra Docker container outside Kubernetes**. The [ATE cluster creation script](https://github.com/agent-substrate/substrate/blob/v1.0.1/hack/create-kind-cluster.sh#L54-L71) starts or reuses `registry:3`. Our installer names it `n8n-ate-registry`. It can remain running after you delete a Kind cluster.
 
-- Docker pushes the locally built adapter and workspace to `localhost:5001`.
+- `kind load docker-image` imports the adapter directly into the nodes. Only the workspace is pushed to `localhost:5001`.
 - On the Kind network, `kind-registry:5000` is the [address atelet expects](https://github.com/agent-substrate/substrate/blob/v1.0.1/manifests/ate-install/kind/atelet/kustomization.yaml#L34). The name is an alias for the same container. Atelet pulls workspace images into its own cache, so `kind load docker-image` alone cannot supply them.
 - Kubernetes pulls the Sandbox Service API and remote runner directly from Docker Hub by release tag.
 

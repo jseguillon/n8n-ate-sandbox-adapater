@@ -22,13 +22,7 @@ cd "$root"
 : "${ATE_TOKEN_AUDIENCE:=api.ate-system.svc}"
 : "${RUNNER_ID:=substrate-remote-runner-0}"
 : "${ADAPTER_IMAGE:=n8n-substrate-adapter:kind}"
-: "${KIND_IMAGE_REGISTRY:=}"
 : "${deploy_mode:=manifest}"
-: "${image_path:=n8n-ci}"
-if [[ $deploy_mode == helm && -z $KIND_IMAGE_REGISTRY ]]; then
-	echo 'Use deploy-kind.sh --helm with the Kind image registry' >&2
-	exit 1
-fi
 [[ $SANDBOX_IMAGE =~ @sha256:[a-f0-9]{64}$ ]] || {
 	echo "SANDBOX_IMAGE must be pinned by digest" >&2
 	exit 1
@@ -85,7 +79,7 @@ namespace=$("${kubectl_cmd[@]}" get namespace --ignore-not-found "$SERVICE_NS" \
 	-o 'go-template={{.metadata.name}}{{with index .metadata.labels "n8n.io/substrate-remote-setup"}} {{.}}{{end}}')
 case "$namespace" in
 '' | "$SERVICE_NS pending" | "$SERVICE_NS platform-ready")
-	KUBECONFIG="$kubeconfig" KIND_CLUSTER="$KIND_CLUSTER" KIND_IMAGE_REGISTRY="$KIND_IMAGE_REGISTRY" \
+	KUBECONFIG="$kubeconfig" KIND_CLUSTER="$KIND_CLUSTER" \
 		bash scripts/bootstrap-substrate-remote-kind.sh
 	;;
 esac
@@ -101,24 +95,12 @@ done
 
 KUBECONFIG="$kubeconfig" KIND_CLUSTER="$KIND_CLUSTER" python3 scripts/configure-egress.py
 make substrate-adapter-image ADAPTER_IMAGE="$ADAPTER_IMAGE"
-if [[ -n $KIND_IMAGE_REGISTRY ]]; then
-	# Use the cluster registry mirror when kind load cannot read containerd.
-	command -v crane >/dev/null || {
-		echo "Missing required tool: crane" >&2
-		exit 1
-	}
-	adapter_ref="$KIND_IMAGE_REGISTRY/$image_path/substrate-adapter:kind"
-	docker tag "$ADAPTER_IMAGE" "$adapter_ref"
-	docker push "$adapter_ref"
-	ADAPTER_IMAGE="$adapter_ref@$(crane digest "$adapter_ref")"
-else
-	kind load docker-image --name "$KIND_CLUSTER" "$ADAPTER_IMAGE"
-fi
+kind load docker-image --name "$KIND_CLUSTER" "$ADAPTER_IMAGE"
 
 if [[ $deploy_mode == helm ]]; then
 	helm upgrade --install substrate-remote-adapter charts/substrate-adapter \
 		--kubeconfig "$kubeconfig" --kube-context "kind-$KIND_CLUSTER" --namespace "$SERVICE_NS" \
-		--set-string image.repository="${adapter_ref%:*}" --set-string image.digest="${ADAPTER_IMAGE##*@}" \
+		--set-string image.repository="${ADAPTER_IMAGE%:*}" --set-string image.tag="${ADAPTER_IMAGE##*:}" \
 		--set-string runner.id="$RUNNER_ID" --set-string ate.atespace="$ATESPACE" \
 		--set-string ate.actorTemplate="$ACTOR_TEMPLATE" --set-string ate.apiEndpoint="$ATE_API_ENDPOINT" \
 		--set-string ate.tokenAudience="$ATE_TOKEN_AUDIENCE" --set-string ate.routerOrigin="$ROUTER_ORIGIN" \

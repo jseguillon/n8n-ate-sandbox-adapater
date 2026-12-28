@@ -14,7 +14,7 @@ if [[ ${1:-} == --local ]]; then
 fi
 export deploy_mode=manifest
 api_port=18080
-export image_path=n8n-ci
+image_path=n8n-ci
 if [[ ${1:-} == --helm ]]; then
 	deploy_mode=helm
 	shift
@@ -59,7 +59,7 @@ export SERVICE_NS=sandbox-system ATESPACE=ci-workspaces ACTOR_TEMPLATE=ci-golden
 export ATE_API_ENDPOINT=api.ate-system.svc:443 ATE_TOKEN_AUDIENCE=api.ate-system.svc
 export ROUTER_ORIGIN=https://atenet-router.ate-system.svc:443
 export RUNNER_REGISTRATION_SECRET=runner-ci-registration RUNNER_TLS_SECRET=runner-ci-tls
-export RUNNER_ID=substrate-remote-runner-0 KIND_IMAGE_REGISTRY=localhost:5001
+export RUNNER_ID=substrate-remote-runner-0
 ate_version=v1.0.1
 ate_images=ghcr.io/agent-substrate/substrate
 worker_ns=sandbox-workers
@@ -154,7 +154,7 @@ echo '::group::Bootstrap Kind and ATE'
 git clone -q --depth 1 --branch "$ate_version" https://github.com/agent-substrate/substrate.git "$work/substrate"
 (
 	cd "$work/substrate"
-	# One host registry serves both local builds. Atelet expects the Docker
+	# Only the workspace needs a registry. Atelet expects the Docker
 	# network alias kind-registry:5000 and has its own workspace image cache.
 	# Reserve the alias and check the host port before ATE can replace a
 	# registry with a different port mapping.
@@ -204,7 +204,7 @@ envsubst <docs/examples/substrate-remote/access-policy.yaml | ate create access-
 echo '::endgroup::'
 
 echo '::group::Build the workspace image and deploy the sandbox API'
-image="$KIND_IMAGE_REGISTRY/$image_path/workspace:smoke"
+image="localhost:5001/$image_path/workspace:smoke"
 docker build -f Dockerfile.workspace -t "$image" .
 docker push "$image"
 export SANDBOX_IMAGE

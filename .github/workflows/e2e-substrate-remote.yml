@@ -80,11 +80,9 @@ jobs:
       - name: Export the tested adapter
         if: github.ref == 'refs/heads/main' && github.repository == 'jseguillon/n8n-ate-sandbox-adapater'
         run: |
-          source=localhost:5001/n8n-ci/substrate-adapter
           mkdir -p "$RUNNER_TEMP/tested"
-          digest=$(crane digest "$source:kind")
-          echo "$digest" > "$RUNNER_TEMP/tested/digest"
-          crane pull --format=oci "$source@$digest" "$RUNNER_TEMP/tested/adapter"
+          docker save n8n-substrate-adapter:kind -o "$RUNNER_TEMP/tested/adapter"
+          crane digest --tarball "$RUNNER_TEMP/tested/adapter" > "$RUNNER_TEMP/tested/digest"
       - name: Upload the tested adapter
         if: github.ref == 'refs/heads/main' && github.repository == 'jseguillon/n8n-ate-sandbox-adapater'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
