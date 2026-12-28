@@ -72,6 +72,8 @@ Keep the API, runner and workspace base on the same release. Use a fresh cluster
 
 The Kind test checks offline DNS, public HTTPS and private IP denial. It installs the deployed Assistant manifest in an offline Actor, writes different files in two isolated workspaces, streams execution output, waits for an idle suspend and verifies the Actor UID and file after resume. Test workspaces are left to suspend naturally. Restarting the runner can delete its old workspaces.
 
+The [official n8n chart 2.1.0](https://github.com/n8n-io/n8n-hosting/tree/v2.1.0/charts/n8n) uses [these Kind values](docs/examples/substrate-remote/n8n-values.yaml) for a single n8n 3.5.4 pod. SQLite uses a 1 GiB PVC. Keep the `n8n-encryption` Secret with the database. The sandbox API key comes from the existing Sandbox Service Secret.
+
 Open http://localhost:5678 after running these commands in a separate shell.
 
 ```sh
@@ -79,12 +81,13 @@ export KUBECONFIG=$(mktemp)
 kind get kubeconfig --name n8n-ate-helm > "$KUBECONFIG"
 helm status sandbox -n sandbox-system
 helm status substrate-remote-adapter -n sandbox-system
-kubectl -n sandbox-system port-forward deployment/n8n 5678:5678
+helm status n8n -n sandbox-system
+kubectl -n sandbox-system port-forward deployment/n8n-main 5678:5678
 ```
 
 Use `kubectl -n sandbox-system get pods` and `kubectl -n sandbox-system logs sts/sandbox-sysbox-runner` to diagnose registration. For failed creates check the adapter logs, the WorkerPool in sandbox-workers, the template image digest and the router client identity. For an incomplete install inspect the cluster before removing it and retrying.
 
-To delete a cluster and its data, use `kind delete cluster --name n8n-ate-helm`. Keep the registry while another cluster uses it. The n8n database is ephemeral.
+To delete a cluster and its data, use `kind delete cluster --name n8n-ate-helm`. Keep the registry while another cluster uses it. Deleting the Kind cluster also removes its local SQLite storage.
 
 ## Deployment contract
 

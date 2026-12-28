@@ -235,8 +235,10 @@ wait_for 'golden ROOTFS snapshot' 300 golden_ready
 # import images into nodes with containerd config version 4.
 kind_bin=$(cd "$work/substrate" && hack/run-tool.sh --print-bin-path kind)
 PATH="${kind_bin%/*}:$PATH" bash scripts/deploy-substrate-remote-kind.sh --prepared
-k -n "$SERVICE_NS" apply -f docs/n8n.yaml
-k -n "$SERVICE_NS" rollout status deployment/n8n --timeout=300s
+openssl rand -hex 32 | tr -d '\n' | k -n "$SERVICE_NS" create secret generic n8n-encryption --from-file=N8N_ENCRYPTION_KEY=/dev/stdin
+helm install n8n oci://ghcr.io/n8n-io/n8n-helm-chart/n8n --version 2.1.0 \
+	--kube-context "$context" --namespace "$SERVICE_NS" \
+	-f docs/examples/substrate-remote/n8n-values.yaml --wait --timeout 5m
 k -n "$SERVICE_NS" port-forward --address 127.0.0.1 service/sandbox-api "$api_port:8080" >"$work/port-forward.log" 2>&1 &
 forward_pid=$!
 api_url=http://127.0.0.1:$api_port
@@ -293,7 +295,7 @@ check_egress() {
 check_egress offline-dns "$left" 'require("dns").resolve4("example.com", err => process.exit(err?.code === "ENOTFOUND" ? 0 : 1))'
 check_egress public-web "$right" 'Promise.all([fetch("https://registry.npmjs.org/-/ping"),fetch("http://10.0.0.1")]).then(([web,privateIP]) => process.exit(web.ok && privateIP.status === 403 ? 0 : 1))'
 # Use the manifest shipped by the deployed Assistant, including its SDK pin.
-k -n "$SERVICE_NS" exec deployment/n8n -- sh -c 'cd /usr/local/lib/node_modules/n8n && node -p "require(\"./node_modules/@n8n/instance-ai/dist/workspace/sandbox-setup.js\").PACKAGE_JSON"' >"$work/package.json"
+k -n "$SERVICE_NS" exec deployment/n8n-main -- sh -c 'cd /usr/local/lib/node_modules/n8n && node -p "require(\"./node_modules/@n8n/instance-ai/dist/workspace/sandbox-setup.js\").PACKAGE_JSON"' >"$work/package.json"
 request assistant-manifest -X PUT -H 'Content-Type: application/octet-stream' --data-binary "@$work/package.json" "$api_url/sandboxes/$left/files?path=/home/user/workspace/package.json"
 request assistant-install -H 'Content-Type: application/json' --data '{"command":"cd /home/user/workspace && npm install --ignore-scripts --no-audit --no-fund --prefer-online && npm ls @n8n/workflow-sdk --depth=0","timeout_ms":20000}' "$api_url/sandboxes/$left/executions"
 jq -es 'any(.[]; .type == "exit" and .exit_code == 0)' "$artifacts/assistant-install.log" >/dev/null
