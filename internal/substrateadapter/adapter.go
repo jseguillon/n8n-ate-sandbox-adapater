@@ -397,11 +397,10 @@ func (s *Server) ListSandboxes(ctx context.Context, request *pb.ListSandboxesReq
 			if !s.owns(actor) {
 				continue
 			}
-			// ATE has no Actor labels. Never infer an unknown owner from the
-			// caller's filter: the runner deletes its listed sandboxes on startup.
 			s.labelsMu.RLock()
 			labels := s.labelsByUID[actor.GetMetadata().GetUid()]
 			s.labelsMu.RUnlock()
+			// Actors without cached labels only appear in unfiltered lists.
 			if !matches(labels, request.GetLabels()) {
 				continue
 			}
