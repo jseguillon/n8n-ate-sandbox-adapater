@@ -11,7 +11,7 @@ This chart installs one gRPC adapter, its ClusterIP Service on port 9443 and an 
 
 ## Install
 
-Use a fresh Atespace and release name. Set `image.tag` or `image.digest` to an adapter build with shared runner support. Reusing resources managed outside Helm can disrupt an active runner. The example uses the same identities as the repository's Kind setup.
+Use a fresh release name. Reusing resources managed outside Helm can disrupt an active runner. The example uses the same identities as the repository's Kind setup.
 
 ```sh
 kubectl create namespace sandbox-system
@@ -19,7 +19,6 @@ kubectl label namespace sandbox-system ate.dev/api-access=true
 openssl rand -hex 32 | tr -d '\n' | kubectl -n sandbox-system create secret generic substrate-remote-auth --from-file=token=/dev/stdin
 helm upgrade --install substrate-remote-adapter ./charts/substrate-adapter \
   --namespace sandbox-system --wait --timeout 3m \
-  --set-string image.tag="${ADAPTER_TAG:?Set the shared runner image tag}" \
   --set-string ate.atespace=ci-workspaces \
   --set-string ate.actorTemplate=ci-golden-rootfs
 ```

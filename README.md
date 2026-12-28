@@ -93,7 +93,7 @@ To delete a cluster and its data, use `kind delete cluster --name n8n-ate-helm`.
 
 Use one adapter per trusted Atespace and template. Any authenticated runner can address a sandbox in that scope by UUID. The adapter checks the template and egress policy. It stores creation labels in memory only for list filters. After an adapter restart, existing Actors remain accessible and count towards shared capacity. Filtered lists omit Actors whose labels are unknown, so a runner can undercount or miss cleanup.
 
-Actor names no longer include the runner in their hash. Keep the old deployment serving existing workspaces until they drain. Use a fresh Atespace for new workspaces. An in-place upgrade cannot discover old names.
+Use a separate Atespace for Actors with runner-specific name hashes. The shared adapter cannot discover those Actors. Keep their adapter running until their workspaces drain.
 
 ## Deployment contract
 
