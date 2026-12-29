@@ -5,7 +5,7 @@ This chart installs one gRPC adapter, its ClusterIP Service on port 9443 and an 
 ## Prerequisites
 
 - Kubernetes with PodCertificateRequest, ClusterTrustBundle and ClusterTrustBundleProjection enabled, plus the Agent Substrate certificate controller. The Kind example uses ATE v1.0.1.
-- A dedicated Atespace, a WorkerPool and a ready golden ROOTFS ActorTemplate. Match the runner's workspace image digest, CPU and memory. Grant the editor role in that Atespace to `user:system:serviceaccount:<namespace>:<serviceAccount>`. Enable ATE API access in the namespace and allow the runner at router ingress.
+- A dedicated Atespace, a WorkerPool and a ready golden ROOTFS ActorTemplate. Match the runner's workspace image digest. Set CPU and memory limits in the ActorTemplate. Grant the editor role in that Atespace to `user:system:serviceaccount:<namespace>:<serviceAccount>`. Enable ATE API access in the namespace and allow the runner at router ingress.
 - Enforce [destination filtering](https://github.com/jseguillon/n8n-ate-sandbox-adapater#workspace-network-access) before connecting a runner. The chart leaves shared ATE configuration to the operator.
 - A Secret containing the same bearer token as the remote runner. Use at least 32 characters without surrounding whitespace. Keep the token out of Helm values.
 

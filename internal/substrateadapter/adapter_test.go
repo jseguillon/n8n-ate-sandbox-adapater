@@ -120,22 +120,43 @@ func newTestWorkspace(t *testing.T) (*Server, *memoryControl, *pb.CreateSandboxR
 	return adapter, fake, request
 }
 
+func TestOperatorManagedLimits(t *testing.T) {
+	for _, mode := range []pb.Egress{pb.Egress_EGRESS_NONE, pb.Egress_EGRESS_PUBLIC} {
+		t.Run(mode.String(), func(t *testing.T) {
+			adapter, control, request := newTestWorkspace(t)
+			request.Egress = mode
+			request.Resources = &pb.Resources{CpuPercent: 50, MemoryBytes: 268435456, PidsLimit: 128}
+			request.BlockedCidrs = []string{"192.0.2.0/24"}
+			if _, err := adapter.CreateSandbox(t.Context(), request); err != nil {
+				t.Fatal(err)
+			}
+			if control.actor.GetActorTemplate().GetName() != "template" {
+				t.Fatal("expected the Actor to inherit its template limits")
+			}
+			wantRules := 0
+			if mode == pb.Egress_EGRESS_PUBLIC {
+				wantRules = 2
+			}
+			if control.policy == nil || len(control.policy.GetRules()) != wantRules {
+				t.Fatalf("unexpected egress policy for %v", mode)
+			}
+		})
+	}
+}
+
+func TestUnsupportedDiskLimit(t *testing.T) {
+	adapter, control, request := newTestWorkspace(t)
+	request.Resources.DiskBytes = 1024
+	if _, err := adapter.CreateSandbox(t.Context(), request); status.Code(err) != codes.InvalidArgument || control.creates != 0 {
+		t.Fatalf("expected disk limit rejection before creation, got %v", err)
+	}
+}
+
 func TestWorkspaceLifecycle(t *testing.T) {
 	ctx := t.Context()
 	adapter, fake, request := newTestWorkspace(t)
 	id := request.SandboxId
 	var err error
-	request.BlockedCidrs = []string{"1.2.3.4/32"}
-	if _, err = adapter.CreateSandbox(ctx, request); status.Code(err) != codes.InvalidArgument || fake.creates != 0 {
-		t.Fatalf("unknown blocked CIDR accepted: %v", err)
-	}
-	request.Egress = pb.Egress_EGRESS_NONE
-	request.Resources.PidsLimit = 128
-	if _, err = adapter.CreateSandbox(ctx, request); status.Code(err) != codes.InvalidArgument || fake.creates != 0 {
-		t.Fatal("accepted a custom PID limit")
-	}
-	request.Resources.PidsLimit = 256
-	request.BlockedCidrs = []string{"10.0.0.0/8"}
 	request.Egress = pb.Egress_EGRESS_UNSPECIFIED
 	if _, err = adapter.CreateSandbox(ctx, request); status.Code(err) != codes.InvalidArgument || fake.creates != 0 {
 		t.Fatal("accepted unspecified egress")

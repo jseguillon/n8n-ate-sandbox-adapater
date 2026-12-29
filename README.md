@@ -104,6 +104,15 @@ The shared adapter cannot find Actors whose names contain a runner-specific hash
 
 ## Limitations
 
+A successful `CreateSandbox` call does not confirm that the deployment enforces every requested limit.
+
+| Request field | Effective control |
+| --- | --- |
+| `cpu_percent`, `memory_bytes` | The [ActorTemplate](docs/examples/kind/substrate/actor-template.yaml) sets CPU and memory. The adapter ignores per-sandbox values. |
+| `pids_limit` | The adapter cannot enforce a per-sandbox process limit. |
+| `blocked_cidrs` | The operator configures a shared [Envoy destination filter](SECURITY.md). The adapter ignores the requested list. |
+| `disk_bytes` | The adapter rejects nonzero disk limits. |
+
 **Runner IDs are limited to 26 characters.** The Sandbox Service chart uses the full pod name, including the StatefulSet ordinal. For example, `sandbox-sysbox-runner-0` uses 23 characters. Allow room for the highest ordinal you plan to run.
 
 ATE limits Actor names to 63 characters. The four-character prefix, 32 hexadecimal UUID digits and one separator use 37 characters. The adapter applies the remaining 26-character limit to both public and offline workspaces.
@@ -112,7 +121,7 @@ Runner IDs (`runner_id`) must contain only lowercase ASCII letters, digits and h
 
 ## Deployment contract
 
-See the [runner values](docs/examples/kind/n8n-sandbox-service/values.yaml) and [adapter chart](charts/substrate-adapter/README.md). Give the adapter ServiceAccount editor access only in its own Atespace. Mount the ATE API trust bundle and projected token, a gRPC server certificate and the shared adapter token. Allow only the runner identity at router ingress. Match CPU, memory and image digest to the adapter and template. The generated Go bindings in internal/pb come from the pinned service protocol.
+See the [runner values](docs/examples/kind/n8n-sandbox-service/values.yaml) and [adapter chart](charts/substrate-adapter/README.md). Give the adapter ServiceAccount editor access only in its own Atespace. Mount the ATE API trust bundle and projected token, a gRPC server certificate and the shared adapter token. Allow only the runner identity at router ingress. Match the runner image digest to the ActorTemplate. The generated Go bindings in internal/pb come from the pinned service protocol.
 
 ## Idle suspension
 
@@ -143,18 +152,14 @@ The configured ActorTemplate applies to new Actors. Existing Actors keep their t
 
 ## Workspace network access
 
-The runner selects a native ATE policy when creating each workspace. There is no adapter override.
+The operator must [configure Envoy destination filtering](SECURITY.md) for the entire ATE deployment. Both modes share the same blocked IP ranges. The runner selects an additional Actor policy at creation.
 
 | Sandbox Service request | Actor policy |
 | --- | --- |
 | `none` | Empty rules. External DNS and outbound connections are denied. |
-| `public` | HTTP on port 80 and TLS passthrough on port 443 for public destinations. |
+| `public` | HTTP on port 80 and TLS passthrough on port 443, subject to the shared filter. |
 
 Stock n8n 3.5.4 Assistant requests `public` even for local commands. Existing offline Actors stay offline. Start a new workspace for Internet access. The adapter rejects a different mode on retry and checks the stored policy before resume.
-
-**Destination filtering is required.** ATE hostname rules alone cannot enforce the runner's [blocked ranges](internal/substrateadapter/blocked-cidrs.txt). The [Kind installer](scripts/configure-egress.py) restricts the existing ATE v1.0.1 Envoy DNS cache to IPv4 and adds the exclusions to its resolved address filter for both protocols. This affects every Actor using that ATE deployment. Use a dedicated cluster.
-
-On other installations, enforce equivalent exclusions for resolved addresses and IP literals, disable IPv6 egress and verify the restrictions after ATE upgrades. The adapter rejects unknown requested ranges but cannot inspect the live network configuration. Do not deploy with an unrestricted default gateway.
 
 ## Compatibility
 

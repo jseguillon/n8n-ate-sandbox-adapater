@@ -18,7 +18,7 @@ updated = original.replace("dns_lookup_family: ALL", "dns_lookup_family: V4_ONLY
 if updated.count("dns_lookup_family: V4_ONLY") != 1:
     raise SystemExit("Expected one IPv4 egress DNS cache")
 
-ranges = Path("internal/substrateadapter/blocked-cidrs.txt").read_text().split()
+ranges = Path("docs/examples/kind/substrate/blocked-cidrs.txt").read_text().split()
 entries = ['"::", prefix_len: 0']
 for item in ranges:
     network = ipaddress.IPv4Network(item)

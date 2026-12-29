@@ -199,12 +199,8 @@ func (s *Server) validateRequest(request *pb.CreateSandboxRequest, template *ate
 			return status.Error(codes.InvalidArgument, "requested environment is not provided by the template")
 		}
 	}
-	// Accept the remote runner default because ActorTemplate has no PID field.
-	limits := template.GetResources().GetLimits()
-	resources := request.GetResources()
-	if limits.GetMemoryBytes() != resources.GetMemoryBytes() || limits.GetCpuMillicores() != 10*int64(resources.GetCpuPercent()) ||
-		resources.GetDiskBytes() != 0 || (resources.GetPidsLimit() != 0 && resources.GetPidsLimit() != 256) {
-		return status.Error(codes.InvalidArgument, "requested resource limits do not match the template; unsupported disk or PID request")
+	if request.GetResources().GetDiskBytes() != 0 {
+		return status.Error(codes.InvalidArgument, "per-workspace disk limits are unsupported")
 	}
 	return nil
 }
