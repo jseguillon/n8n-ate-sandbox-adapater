@@ -19,9 +19,6 @@ auth:
   # Both ends read the gRPC bearer at startup. Coordinate changes with the runner.
   tokenKey: token
 
-runner:
-  capacity: 16
-
 ate:
   atespace: n8n-workspaces
   actorTemplate: n8n-golden-rootfs

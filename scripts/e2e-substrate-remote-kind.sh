@@ -239,9 +239,10 @@ printf 'X-Api-Key: %s\n' "$api_key" >"$work/api-header"
 api() { curl --noproxy '*' -fsS --max-time 180 -H @"$work/api-header" "$@"; }
 runner_ready() {
 	api "$api_url/admin/runners" 2>/dev/null |
-		jq -e --argjson count "$runner_count" '[.runners[]? | select(.healthy and (.cordoned | not))] | length == $count' >/dev/null
+		jq -e --argjson count "$runner_count" '[.runners[]? | select(.healthy and (.cordoned | not) and .capacity_total == 0)] | length == $count' >/dev/null
 }
-wait_for 'remote runner registration' 100 runner_ready
+wait_for 'healthy runners with capacity_total=0' 100 runner_ready
+echo 'PASS: all runners report capacity_total=0' | tee -a "$artifacts/steps.txt"
 
 echo '::group::Verify per-Actor routing over ATE mTLS'
 request() {
@@ -288,9 +289,11 @@ if ((runner_count > 1)); then
 	# Wait for fresh heartbeats so cached counts cannot satisfy this check.
 	restarted_at=$(date +%s)
 	inventory_recovered() {
-		api "$api_url/admin/runners" | jq -e --argjson since "$restarted_at" '[.runners[] | select(.healthy and .last_seen > $since and .capacity_used == 1)] | length == 2' >/dev/null
+		api "$api_url/admin/runners" | jq -e --argjson since "$restarted_at" '[.runners[] | select(.healthy and .last_seen > $since and .capacity_total == 0 and .capacity_used == 1)] | length == 2' >/dev/null
 	}
 	wait_for 'both runners report their sandbox after adapter restart' 90 inventory_recovered
+	# A fresh capacity report can precede Kubernetes readiness on the runner HTTP port.
+	kubectl --context "$context" -n "$SERVICE_NS" rollout status statefulset/sandbox-sysbox-runner --timeout=120s
 	echo 'PASS: both runners report one sandbox after adapter restart' | tee -a "$artifacts/steps.txt"
 fi
 [[ $left != "$right" ]] || {
@@ -353,7 +356,7 @@ left_suspended() {
 }
 wait_for 'left workspace SUSPENDED via the sandbox idle sweeper' 120 left_suspended
 echo 'PASS: original Actor reached SUSPENDED'
-# Suspended workspaces still count against the runner limit.
+# Create another workspace while the first one is suspended.
 third=$(create third public)
 request exec-third -H 'Content-Type: application/json' --data '{"command":"ls","timeout_ms":10000}' "$api_url/sandboxes/$third/executions"
 jq -es 'any(.[]; .type == "exit" and .exit_code == 0)' "$artifacts/exec-third.log" >/dev/null
@@ -368,3 +371,38 @@ check_file read-right-after-resume "$right" "$right_marker"
 
 echo 'PASS: isolated workspace routing, streamed exec, suspend/resume with the same Actor and file.'
 echo '::endgroup::'
+
+# Three one-CPU Actors fill the single three-CPU worker used in CI.
+if ((worker_count == 1)); then
+	echo '::group::Verify WorkerPool saturation and recovery'
+	ate get actors --atespace "$ATESPACE" -o json >"$artifacts/actors-before-overflow.json"
+	jq -e '[.actors[] | select(.status.state == "ACTOR_STATE_RUNNING")] | length == 3' \
+		"$artifacts/actors-before-overflow.json" >/dev/null
+
+	status=$(curl --noproxy '*' -sS --max-time 180 -H @"$work/api-header" \
+		-H 'Content-Type: application/json' --data '{"egress":"none"}' \
+		-o "$artifacts/worker-full.json" -w '%{http_code}' "$api_url/sandboxes")
+	assert_equal 'worker-full HTTP status' 500 "$status"
+	jq -e '.code == 500 and (.error | contains("ResourceExhausted") and contains("no worker has room for the actor"))' \
+		"$artifacts/worker-full.json" >/dev/null || {
+		echo '::error::Expected an ATE placement error. See worker-full.json.'
+		exit 1
+	}
+	echo 'PASS: full WorkerPool returns HTTP 500 with ATE ResourceExhausted' | tee -a "$artifacts/steps.txt"
+
+	routing_workspaces_stopped() {
+		local id
+		for id in "$left" "$right" "$third"; do
+			api "$api_url/sandboxes/$id" | jq -e '.status == "stopped"' >/dev/null || return 1
+		done
+	}
+	wait_for 'idle suspension of the three routing workspaces' 180 routing_workspaces_stopped
+	kubectl --context "$context" -n "$SERVICE_NS" rollout status statefulset/sandbox-sysbox-runner --timeout=120s
+	wait_for 'healthy runners after suspension' 100 runner_ready
+	recovered=$(create after-suspension none)
+	request exec-after-suspension -H 'Content-Type: application/json' --data '{"command":"true","timeout_ms":10000}' \
+		"$api_url/sandboxes/$recovered/executions"
+	jq -es 'any(.[]; .type == "exit" and .exit_code == 0)' "$artifacts/exec-after-suspension.log" >/dev/null
+	echo 'PASS: new workspace runs commands after idle suspension frees worker resources' | tee -a "$artifacts/steps.txt"
+	echo '::endgroup::'
+fi

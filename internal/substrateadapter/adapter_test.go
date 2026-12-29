@@ -2,6 +2,8 @@ package substrateadapter
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -19,12 +21,18 @@ type memoryControl struct {
 	others   []*ate.Actor
 	policy   *ate.EgressPolicy
 	creates  int
+
+	createErr error
+	resumeErr error
 }
 
 func (m *memoryControl) GetActorTemplate(context.Context, *ate.GetActorTemplateRequest, ...grpc.CallOption) (*ate.ActorTemplate, error) {
 	return m.template, nil
 }
 func (m *memoryControl) CreateActor(_ context.Context, request *ate.CreateActorRequest, _ ...grpc.CallOption) (*ate.Actor, error) {
+	if m.createErr != nil {
+		return nil, m.createErr
+	}
 	m.creates++
 	m.actor = request.GetActor()
 	m.actor.Metadata.Uid = "uid-" + m.actor.Metadata.Name
@@ -44,6 +52,9 @@ func (m *memoryControl) CreateActorEgressPolicy(_ context.Context, request *ate.
 func (m *memoryControl) ResumeActor(context.Context, *ate.ResumeActorRequest, ...grpc.CallOption) (*ate.ResumeActorResponse, error) {
 	if m.policy == nil {
 		return nil, status.Error(codes.FailedPrecondition, "missing policy")
+	}
+	if m.resumeErr != nil {
+		return nil, m.resumeErr
 	}
 	m.actor.Status.State = ate.ActorState_ACTOR_STATE_RUNNING
 	return &ate.ResumeActorResponse{}, nil
@@ -83,7 +94,7 @@ func newTestWorkspace(t *testing.T) (*Server, *memoryControl, *pb.CreateSandboxR
 		SnapshotConfig: &ate.SnapshotConfig{PreferredFidelity: ate.SnapshotFidelity_SNAPSHOT_FIDELITY_ROOTFS, GoldenSnapshotConfig: &ate.GoldenSnapshotConfig{Mode: ate.GoldenSnapshotMode_GOLDEN_SNAPSHOT_MODE_DISABLED}},
 		Resources:      &ate.ResourceRequirements{Limits: &ate.Resources{CpuMillicores: 1000, MemoryBytes: 536870912}},
 	}}
-	adapter, err := New(fake, "n8n", "template", "https://router.example:8444", 2)
+	adapter, err := New(fake, "n8n", "template", "https://router.example:8444")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +273,7 @@ func TestSharedRunners(t *testing.T) {
 	}
 
 	// A fresh adapter must recover each runner ID from the Actor name alone.
-	restarted, err := New(fake, adapter.space, adapter.template, adapter.router, 2)
+	restarted, err := New(fake, adapter.space, adapter.template, adapter.router)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,25 +284,42 @@ func TestSharedRunners(t *testing.T) {
 		}
 	}
 
-	// Both slots are full. Repeating runner-1's request must succeed without creating a third Actor.
+	// Repeating runner-1's request must succeed without creating a third Actor.
 	if _, err := adapter.CreateSandbox(ctx, request); err != nil || fake.creates != 2 {
-		t.Fatalf("repeat create at capacity: creates=%d, error=%v", fake.creates, err)
+		t.Fatalf("repeat create: creates=%d, error=%v", fake.creates, err)
 	}
 
-	// A new UUID needs a free slot, so the same adapter must reject it.
-	request.SandboxId = "54a1f95a-411a-45b0-a470-f303eb64b85b"
-	if _, err := adapter.CreateSandbox(ctx, request); status.Code(err) != codes.ResourceExhausted {
-		t.Fatalf("shared capacity: %v", err)
+}
+
+func TestZeroCapacity(t *testing.T) {
+	ctx := t.Context()
+	adapter, fake, request := newTestWorkspace(t)
+	info, err := adapter.GetInfo(ctx, &pb.GetInfoRequest{})
+	if err != nil || info == nil || info.CapacityTotal != 0 {
+		t.Fatalf("GetInfo: %v, %v", info, err)
+	}
+	request.Egress = pb.Egress_EGRESS_NONE
+	// Keep every Actor visible to subsequent creates.
+	for index := range 17 {
+		request.SandboxId = fmt.Sprintf("f11d5c09-c059-4471-97b2-%012d", index)
+		if _, err := adapter.CreateSandbox(ctx, request); err != nil {
+			t.Fatalf("create %d: %v", index, err)
+		}
+		fake.others = append(fake.others, fake.actor)
+		fake.actor = nil
+	}
+	list, err := adapter.ListSandboxes(ctx, &pb.ListSandboxesRequest{Labels: request.Labels})
+	if err != nil || len(list.GetSandboxes()) != 17 {
+		t.Fatalf("inventory size %d: %v", len(list.GetSandboxes()), err)
 	}
 }
 
 func TestConcurrentRunners(t *testing.T) {
-	adapter, _, request := newTestWorkspace(t)
-	adapter.capacity = 1
+	adapter, fake, request := newTestWorkspace(t)
 	request.Egress = pb.Egress_EGRESS_NONE
 	results := make(chan error, 2)
 
-	// Two runners compete for one slot. Either can win, but only one create can succeed.
+	// Each runner can create its own workspace.
 	for runner, id := range map[string]string{
 		"one": request.SandboxId,
 		"two": "1d28980f-490a-400a-a124-b51bd964dc14",
@@ -308,12 +336,40 @@ func TestConcurrentRunners(t *testing.T) {
 			results <- err
 		}()
 	}
-	counts := map[codes.Code]int{}
 	for range 2 {
-		counts[status.Code(<-results)]++
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
 	}
-	if counts[codes.OK] != 1 || counts[codes.ResourceExhausted] != 1 {
-		t.Fatal(counts)
+	if fake.creates != 2 {
+		t.Fatalf("created %d Actors, want 2", fake.creates)
+	}
+}
+
+func TestATEExhaustion(t *testing.T) {
+	ctx := t.Context()
+	adapter, fake, request := newTestWorkspace(t)
+	request.Egress = pb.Egress_EGRESS_NONE
+	// ATE can reject a create before allocation or fail placement after allocation.
+	fake.createErr = status.Error(codes.ResourceExhausted, "Actor quota exceeded")
+	if _, err := adapter.CreateSandbox(ctx, request); !errors.Is(err, fake.createErr) || fake.actor != nil {
+		t.Fatalf("create: %v", err)
+	}
+	fake.createErr = nil
+	fake.resumeErr = status.Error(codes.ResourceExhausted, "no worker has room for the actor")
+	if _, err := adapter.CreateSandbox(ctx, request); !errors.Is(err, fake.resumeErr) || fake.actor == nil {
+		t.Fatalf("initial resume: %v", err)
+	}
+	fake.resumeErr = nil
+	if _, err := adapter.CreateSandbox(ctx, request); err != nil || fake.creates != 1 {
+		t.Fatalf("retry: %v, creates=%d", err, fake.creates)
+	}
+	if _, err := adapter.StopSandbox(ctx, &pb.StopSandboxRequest{SandboxId: request.SandboxId}); err != nil {
+		t.Fatal(err)
+	}
+	fake.resumeErr = status.Error(codes.ResourceExhausted, "no worker has room for the actor")
+	if _, err := adapter.StartSandbox(ctx, &pb.StartSandboxRequest{SandboxId: request.SandboxId}); !errors.Is(err, fake.resumeErr) {
+		t.Fatalf("resume: %v", err)
 	}
 }
 
@@ -325,7 +381,7 @@ func TestUUIDAfterAdapterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	restarted, err := New(fake, adapter.space, adapter.template, adapter.router, 1)
+	restarted, err := New(fake, adapter.space, adapter.template, adapter.router)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,9 +403,6 @@ func TestUUIDAfterAdapterRestart(t *testing.T) {
 	}
 	request.Labels = nil
 	request.SandboxId = "1d28980f-490a-400a-a124-b51bd964dc14"
-	if _, err = restarted.CreateSandbox(ctx, request); status.Code(err) != codes.ResourceExhausted {
-		t.Fatalf("capacity after restart: %v", err)
-	}
 	if _, err = restarted.DeleteSandbox(ctx, &pb.DeleteSandboxRequest{SandboxId: id}); err != nil {
 		t.Fatal(err)
 	}

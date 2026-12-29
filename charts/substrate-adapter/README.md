@@ -23,7 +23,9 @@ helm upgrade --install substrate-remote-adapter ./charts/substrate-adapter \
   --set-string ate.actorTemplate=n8n-golden-rootfs
 ```
 
-Skip creation of resources you already provisioned. The [values](values.yaml) support existing identities through `serviceAccount.create=false` and `serviceAccount.name`, private registries through `imagePullSecrets`, and an immutable image through `image.digest`. The default tag is the tested commit in Chart.yaml. The `runner.capacity` limit applies across all runners.
+Skip creation of resources you already provisioned. The [values](values.yaml) support existing identities through `serviceAccount.create=false` and `serviceAccount.name`, private registries through `imagePullSecrets`, and an immutable image through `image.digest`. The default tag is the tested commit in Chart.yaml.
+
+The adapter always reports `capacity_total: 0`. Set `runner.config.capacityTotal` in the Sandbox Service chart to limit workspaces per runner. The Kind example uses `"0"` for unlimited admission. ATE worker resources still limit concurrent execution.
 
 ## Identity and rotation
 

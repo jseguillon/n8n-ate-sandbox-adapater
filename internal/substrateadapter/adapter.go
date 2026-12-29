@@ -14,7 +14,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jseguillon/n8n-ate-sandbox-adapater/internal/pb"
 	ate "go.ate.dev/substrate/api/ateapi/v1"
-	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -26,23 +25,22 @@ type Server struct {
 	pb.UnimplementedRemoteRuntimeServer
 	control                 ate.ControlClient
 	space, template, router string
-	capacity                int32
 	mutations               sync.Mutex
 	labelsMu                sync.RWMutex
 	extraLabelsByUID        map[string]map[string]string
 }
 
 // New binds a server to one Atespace and template.
-func New(control ate.ControlClient, space, template, router string, capacity int32) (*Server, error) {
+func New(control ate.ControlClient, space, template, router string) (*Server, error) {
 	endpoint, err := url.Parse(router)
-	if !label.MatchString(space) || !label.MatchString(template) || capacity < 1 ||
+	if !label.MatchString(space) || !label.MatchString(template) ||
 		err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.User != nil ||
 		(endpoint.Path != "" && endpoint.Path != "/") || endpoint.RawQuery != "" || endpoint.Fragment != "" {
-		return nil, fmt.Errorf("invalid Atespace, template, router origin or capacity")
+		return nil, fmt.Errorf("invalid Atespace, template or router origin")
 	}
 	return &Server{
 		control: control, space: space, template: template,
-		router: strings.TrimSuffix(router, "/"), capacity: capacity,
+		router:           strings.TrimSuffix(router, "/"),
 		extraLabelsByUID: make(map[string]map[string]string),
 	}, nil
 }
@@ -216,16 +214,8 @@ func (s *Server) GetInfo(ctx context.Context, _ *pb.GetInfoRequest) (*pb.GetInfo
 	if _, err := s.getTemplate(ctx); err != nil {
 		return nil, err
 	}
-	return &pb.GetInfoResponse{ProtocolVersion: 1, StopKeeps: pb.StopKeeps_STOP_KEEPS_FILES, CapacityTotal: s.capacity}, nil
-}
-
-func capacityError() error {
-	base := status.New(codes.ResourceExhausted, "adapter capacity exhausted")
-	detailed, err := base.WithDetails(&errdetails.ErrorInfo{Domain: "remote-runtime.n8n.io", Reason: "CAPACITY_EXHAUSTED"})
-	if err == nil {
-		return detailed.Err()
-	}
-	return base.Err()
+	// Zero delegates workspace limits to each runner. ATE handles worker placement.
+	return &pb.GetInfoResponse{ProtocolVersion: 1, StopKeeps: pb.StopKeeps_STOP_KEEPS_FILES, CapacityTotal: 0}, nil
 }
 
 // CreateSandbox installs the requested egress policy before the first resume.
@@ -263,9 +253,6 @@ func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxReq
 		}
 	}
 	if actor == nil {
-		if len(workspaces) >= int(s.capacity) {
-			return nil, capacityError()
-		}
 		ref.Name, err = actorName(request.GetSandboxId(), request.GetLabels()["runner_id"], public)
 		if err != nil {
 			return nil, err
