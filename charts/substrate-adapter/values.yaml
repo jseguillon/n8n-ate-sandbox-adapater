@@ -19,6 +19,10 @@ auth:
   # Both ends read the gRPC bearer at startup. Coordinate changes with the runner.
   tokenKey: token
 
+# Optional external PostgreSQL mapping store. The Secret must contain a url key.
+postgres:
+  existingSecret: ""
+
 ate:
   atespace: n8n-workspaces
   actorTemplate: n8n-golden-rootfs

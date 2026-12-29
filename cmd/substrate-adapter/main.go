@@ -12,7 +12,9 @@ import (
 	"net"
 	"os"
 	"strings"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jseguillon/n8n-ate-sandbox-adapater/internal/pb"
 	"github.com/jseguillon/n8n-ate-sandbox-adapater/internal/substrateadapter"
 	ate "go.ate.dev/substrate/api/ateapi/v1"
@@ -80,6 +82,22 @@ func run() error {
 	adapter, err := substrateadapter.New(ate.NewControlClient(controlConn), os.Getenv("SUBSTRATE_ATESPACE"), os.Getenv("SUBSTRATE_ACTOR_TEMPLATE"), os.Getenv("SUBSTRATE_ROUTER_ORIGIN"))
 	if err != nil {
 		return err
+	}
+	if dsn, enabled := os.LookupEnv("SUBSTRATE_ADAPTER_DATABASE_URL"); enabled {
+		if strings.TrimSpace(dsn) == "" {
+			return errors.New("empty SUBSTRATE_ADAPTER_DATABASE_URL")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		pool, err := pgxpool.New(ctx, dsn)
+		if err != nil {
+			return errors.New("invalid SUBSTRATE_ADAPTER_DATABASE_URL")
+		}
+		defer pool.Close()
+		if err = adapter.UsePostgres(ctx, pool); err != nil {
+			return err
+		}
+		cancel()
 	}
 	slog.Warn("The experimental remote runtime uses an ActorTemplate with port 80 and NET_BIND_SERVICE")
 	serverTLS, err := serverTLSConfig(os.Getenv("SUBSTRATE_ADAPTER_TLS_CERT_FILE"), os.Getenv("SUBSTRATE_ADAPTER_TLS_KEY_FILE"))

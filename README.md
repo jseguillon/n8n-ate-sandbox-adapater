@@ -93,8 +93,10 @@ To delete a cluster and its data, use `kind delete cluster --name n8n-ate-helm`.
 
 Use a dedicated Atespace for each adapter. Several n8n runners can share the adapter. Each runner keeps its own in-memory inventory.
 
-- **Create.** Sandbox Service supplies the sandbox UUID. The adapter names the Actor using the egress prefix (`off-` or `web-`), the UUID without dashes and the creating runner's `runner_id` if supplied. The name is visible in ATE and routing headers.
-- **List.** Each runner requests its own sandboxes for capacity reporting and startup cleanup. The adapter filters by `runner_id` only when requested. It recovers this label from the Actor name after an adapter restart. Other labels live only in adapter memory.
+Kind uses name-based discovery. The optional [PostgreSQL mapping store](docs/postgres/README.md) persists every label and resolves each UUID directly in a dedicated Atespace.
+
+- **Create.** Sandbox Service supplies the sandbox UUID. By default, the adapter names the Actor using the egress prefix (`off-` or `web-`), the UUID without dashes and the creating runner's `runner_id` if supplied. The name is visible in ATE and routing headers.
+- **List.** Each runner requests its own sandboxes for capacity reporting and startup cleanup. The adapter filters by `runner_id` only when requested. Without PostgreSQL, it recovers this label from the Actor name after an adapter restart. Other labels then live only in adapter memory.
 - **Get, start, stop and delete.** For authenticated calls, the adapter looks up the sandbox by UUID in its Atespace. It does not check the calling runner's ID or the Actor's template.
 - **Execute commands.** The runner sends commands directly to the ATE router using the `ate-target-actor` header supplied by the adapter.
 
@@ -104,11 +106,11 @@ The shared adapter cannot find Actors whose names contain a runner-specific hash
 
 ## Limitations
 
-**Runner IDs are limited to 26 characters.** The Sandbox Service chart uses the full pod name, including the StatefulSet ordinal. For example, `sandbox-sysbox-runner-0` uses 23 characters. Allow room for the highest ordinal you plan to run.
+**Name-based discovery limits runner IDs to 26 characters.** The Sandbox Service chart uses the full pod name, including the StatefulSet ordinal. For example, `sandbox-sysbox-runner-0` uses 23 characters. Allow room for the highest ordinal you plan to run.
 
 ATE limits Actor names to 63 characters. The four-character prefix, 32 hexadecimal UUID digits and one separator use 37 characters. The adapter applies the remaining 26-character limit to both public and offline workspaces.
 
-Runner IDs (`runner_id`) must contain only lowercase ASCII letters, digits and hyphens. They must start and end with a letter or digit. The adapter rejects invalid or oversized IDs with gRPC `InvalidArgument` before creating the Actor.
+In this mode, runner IDs (`runner_id`) must contain only lowercase ASCII letters, digits and hyphens. They must start and end with a letter or digit. The adapter rejects invalid or oversized IDs with gRPC `InvalidArgument` before creating the Actor.
 
 ## Deployment contract
 

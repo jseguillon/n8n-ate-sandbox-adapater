@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jseguillon/n8n-ate-sandbox-adapater/internal/pb"
 	ate "go.ate.dev/substrate/api/ateapi/v1"
 	"google.golang.org/grpc/codes"
@@ -24,6 +25,7 @@ var label = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 type Server struct {
 	pb.UnimplementedRemoteRuntimeServer
 	control                 ate.ControlClient
+	db                      *pgxpool.Pool
 	space, template, router string
 	mutations               sync.Mutex
 	labelsMu                sync.RWMutex
@@ -133,6 +135,9 @@ func (s *Server) lookup(ctx context.Context, id string) (*ate.Actor, *ate.Object
 	if err := validateSandboxID(id); err != nil {
 		return nil, nil, err
 	}
+	if s.db != nil {
+		return s.mappedLookup(ctx, id)
+	}
 	workspaces, err := s.inventory(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -214,6 +219,11 @@ func (s *Server) GetInfo(ctx context.Context, _ *pb.GetInfoRequest) (*pb.GetInfo
 	if _, err := s.getTemplate(ctx); err != nil {
 		return nil, err
 	}
+	if s.db != nil {
+		if err := s.checkMappingTable(ctx); err != nil {
+			return nil, err
+		}
+	}
 	// Zero delegates workspace limits to each runner. ATE handles worker placement.
 	return &pb.GetInfoResponse{ProtocolVersion: 1, StopKeeps: pb.StopKeeps_STOP_KEEPS_FILES, CapacityTotal: 0}, nil
 }
@@ -234,6 +244,9 @@ func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxReq
 	}
 	if err = s.validateRequest(request, template); err != nil {
 		return nil, err
+	}
+	if s.db != nil {
+		return s.createMapped(ctx, request)
 	}
 	workspaces, err := s.inventory(ctx)
 	if err != nil {
@@ -257,9 +270,7 @@ func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxReq
 		if err != nil {
 			return nil, err
 		}
-		actor, err = s.control.CreateActor(ctx, &ate.CreateActorRequest{Actor: &ate.Actor{
-			Metadata: &ate.ResourceMetadata{Atespace: s.space, Name: ref.GetName()}, ActorTemplate: s.templateRef(),
-		}})
+		actor, err = s.createActor(ctx, ref)
 		if err == nil {
 			uid := actor.GetMetadata().GetUid()
 			if uid == "" {
@@ -277,10 +288,20 @@ func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxReq
 	if err != nil {
 		return nil, err
 	}
+	return s.finishCreate(ctx, actor, ref)
+}
+
+func (s *Server) createActor(ctx context.Context, ref *ate.ObjectRef) (*ate.Actor, error) {
+	return s.control.CreateActor(ctx, &ate.CreateActorRequest{Actor: &ate.Actor{
+		Metadata: &ate.ResourceMetadata{Atespace: s.space, Name: ref.GetName()}, ActorTemplate: s.templateRef(),
+	}})
+}
+
+func (s *Server) finishCreate(ctx context.Context, actor *ate.Actor, ref *ate.ObjectRef) (*pb.CreateSandboxResponse, error) {
 	if actor.GetStatus().GetState() == ate.ActorState_ACTOR_STATE_CRASHED {
 		return nil, status.Error(codes.FailedPrecondition, "Actor crashed; refusing to restore stale workspace")
 	}
-	err = s.checkPolicy(ctx, ref)
+	err := s.checkPolicy(ctx, ref)
 	if status.Code(err) == codes.NotFound {
 		_, err = s.control.CreateActorEgressPolicy(ctx, &ate.CreateActorEgressPolicyRequest{Actor: ref, EgressPolicy: &ate.EgressPolicy{Metadata: &ate.ResourceMetadata{Atespace: s.space, Name: "default"}, Rules: actorRules(ref)}})
 		if err == nil {
@@ -387,6 +408,12 @@ func (s *Server) StartSandbox(ctx context.Context, request *pb.StartSandboxReque
 func (s *Server) DeleteSandbox(ctx context.Context, request *pb.DeleteSandboxRequest) (*pb.DeleteSandboxResponse, error) {
 	s.mutations.Lock()
 	defer s.mutations.Unlock()
+	if s.db != nil {
+		if err := s.deleteMapped(ctx, request.GetSandboxId()); err != nil {
+			return nil, err
+		}
+		return &pb.DeleteSandboxResponse{}, nil
+	}
 	actor, ref, err := s.lookup(ctx, request.GetSandboxId())
 	if status.Code(err) == codes.NotFound {
 		return &pb.DeleteSandboxResponse{}, nil
@@ -410,6 +437,9 @@ func (s *Server) DeleteSandbox(ctx context.Context, request *pb.DeleteSandboxReq
 
 // ListSandboxes returns only Actors owned by this adapter, including stopped ones.
 func (s *Server) ListSandboxes(ctx context.Context, request *pb.ListSandboxesRequest) (*pb.ListSandboxesResponse, error) {
+	if s.db != nil {
+		return s.listMapped(ctx, request.GetLabels())
+	}
 	result := &pb.ListSandboxesResponse{}
 	workspaces, err := s.inventory(ctx)
 	if err != nil {

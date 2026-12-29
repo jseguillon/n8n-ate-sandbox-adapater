@@ -55,3 +55,10 @@ kubectl -n sandbox-system get podcertificaterequests
 ```
 
 The readiness probe checks the TCP listener. Verify the runner is healthy in Sandbox Service and execute a command to check ATE access. For a full install and integration test in a separate Kind cluster, run `./scripts/deploy-kind.sh` from the repository root.
+
+## External PostgreSQL
+
+Leave `postgres.existingSecret` empty for name-based discovery. For a fresh
+Atespace, follow the [mapping store setup](../../docs/postgres/README.md)
+and set this value to the name of a Secret with a `url` key. Select an
+adapter image built with PostgreSQL support. The chart installs no database.
