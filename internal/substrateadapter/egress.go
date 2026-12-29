@@ -3,7 +3,6 @@ package substrateadapter
 
 import (
 	"context"
-	_ "embed"
 	"slices"
 	"strings"
 
@@ -14,11 +13,6 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// The Kind installer adds these exclusions to ATE's resolved address filter.
-//
-//go:embed blocked-cidrs.txt
-var blockedCIDRs string
-
 // StartSandbox carries only an ID. The name records which policy to verify.
 const (
 	offlinePrefix = "off-"
@@ -27,18 +21,11 @@ const (
 
 func validateEgress(request *pb.CreateSandboxRequest) error {
 	switch request.GetEgress() {
-	case pb.Egress_EGRESS_NONE:
-	case pb.Egress_EGRESS_PUBLIC:
-		ranges := strings.Fields(blockedCIDRs)
-		for _, cidr := range request.GetBlockedCidrs() {
-			if !slices.Contains(ranges, cidr) {
-				return status.Error(codes.InvalidArgument, "unsupported blocked CIDR")
-			}
-		}
+	case pb.Egress_EGRESS_NONE, pb.Egress_EGRESS_PUBLIC:
+		return nil
 	default:
 		return status.Error(codes.InvalidArgument, "expected none or public egress")
 	}
-	return nil
 }
 
 func actorRules(ref *ate.ObjectRef) []*ate.EgressRule {
