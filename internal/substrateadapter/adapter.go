@@ -3,8 +3,6 @@ package substrateadapter
 
 import (
 	"context"
-	"crypto/sha256"
-	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -23,82 +21,130 @@ import (
 
 var label = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
-// Server is a single-runner adapter backed by a dedicated ActorTemplate.
+// Server is a shared adapter backed by a dedicated ActorTemplate.
 type Server struct {
 	pb.UnimplementedRemoteRuntimeServer
-	control                                                     ate.ControlClient
-	space, template, previousTemplate, runnerID, prefix, router string
-	capacity                                                    int32
-	mutations                                                   sync.Mutex
+	control                 ate.ControlClient
+	space, template, router string
+	capacity                int32
+	mutations               sync.Mutex
+	labelsMu                sync.RWMutex
+	extraLabelsByUID        map[string]map[string]string
 }
 
-// New binds a server to one runner and one template.
-func New(control ate.ControlClient, space, template, runnerID, router string, capacity int32) (*Server, error) {
+// New binds a server to one Atespace and template.
+func New(control ate.ControlClient, space, template, router string, capacity int32) (*Server, error) {
 	endpoint, err := url.Parse(router)
-	if !label.MatchString(space) || !label.MatchString(template) || runnerID == "" || capacity < 1 ||
+	if !label.MatchString(space) || !label.MatchString(template) || capacity < 1 ||
 		err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.User != nil ||
 		(endpoint.Path != "" && endpoint.Path != "/") || endpoint.RawQuery != "" || endpoint.Fragment != "" {
-		return nil, fmt.Errorf("invalid Atespace, template, runner ID, router origin or capacity")
+		return nil, fmt.Errorf("invalid Atespace, template, router origin or capacity")
 	}
-	prefix := actorPrefix(space, template, runnerID)
-	return &Server{control: control, space: space, template: template, runnerID: runnerID, prefix: prefix, router: strings.TrimSuffix(router, "/"), capacity: capacity}, nil
-}
-
-// MigrateTemplate keeps the original Actor names during a template change.
-// Call it before serving requests.
-func (s *Server) MigrateTemplate(previous string) error {
-	if !label.MatchString(previous) || previous == s.template {
-		return errors.New("invalid previous ActorTemplate")
-	}
-	s.previousTemplate = previous
-	s.prefix = actorPrefix(s.space, previous, s.runnerID)
-	return nil
-}
-
-func actorPrefix(space, template, runnerID string) string {
-	return fmt.Sprintf("nr-%x-", sha256.Sum256([]byte(space+"/"+template+"/"+runnerID)))[:19] + "-"
+	return &Server{
+		control: control, space: space, template: template,
+		router: strings.TrimSuffix(router, "/"), capacity: capacity,
+		extraLabelsByUID: make(map[string]map[string]string),
+	}, nil
 }
 
 func (s *Server) templateRef() *ate.ObjectRef {
 	return &ate.ObjectRef{Atespace: s.space, Name: s.template}
 }
-func (s *Server) ref(id string) (*ate.ObjectRef, error) {
+func validateSandboxID(id string) error {
 	parsed, err := uuid.Parse(id)
 	if err != nil || parsed.String() != id {
-		return nil, status.Error(codes.InvalidArgument, "expected a canonical sandbox UUID")
+		return status.Error(codes.InvalidArgument, "expected a canonical sandbox UUID")
 	}
-	return &ate.ObjectRef{Atespace: s.space, Name: s.prefix + id}, nil
+	return nil
 }
+
+// ATE limits names to 63 characters. The UUID uses 32 hex digits so the
+// runner ID fits without truncation. An absent runner label has no suffix.
+func actorName(id, runner string, public bool) (string, error) {
+	prefix := offlinePrefix
+	if public {
+		prefix = webPrefix
+	}
+	name := prefix + strings.ReplaceAll(id, "-", "")
+	if runner != "" {
+		if !label.MatchString(runner) || len(runner) > 26 {
+			return "", status.Error(codes.InvalidArgument, "runner_id must be a DNS label of at most 26 characters")
+		}
+		name += "-" + runner
+	}
+	return name, nil
+}
+
 func (s *Server) endpoint(ref *ate.ObjectRef) *pb.DaemonEndpoint {
 	return &pb.DaemonEndpoint{BaseUrl: s.router, Headers: map[string]string{"ate-target-actor": ref.GetAtespace() + "/" + ref.GetName()}}
 }
-func (s *Server) owns(actor *ate.Actor) bool {
-	name := strings.TrimPrefix(actor.GetMetadata().GetName(), webPrefix)
-	if !strings.HasPrefix(name, s.prefix) {
-		return false
+
+// Existing Actors keep their identity when the creation template changes.
+func (s *Server) actorIdentity(actor *ate.Actor) (id, runner string, ok bool) {
+	meta := actor.GetMetadata()
+	if meta.GetAtespace() != s.space {
+		return "", "", false
 	}
-	if _, err := s.ref(strings.TrimPrefix(name, s.prefix)); err != nil {
-		return false
+	name := meta.GetName()
+	// Normalize only for parsing. Routing uses the actual Actor name.
+	if suffix, ok := strings.CutPrefix(name, "nr-"); ok {
+		name = offlinePrefix + suffix
 	}
-	template := actor.GetActorTemplate()
-	return actor.GetMetadata().GetAtespace() == s.space && template.GetAtespace() == s.space && (template.GetName() == s.template || (s.previousTemplate != "" && template.GetName() == s.previousTemplate))
-}
-func (s *Server) get(ctx context.Context, ref *ate.ObjectRef) (*ate.Actor, error) {
-	actor, err := s.control.GetActor(ctx, &ate.GetActorRequest{Actor: ref})
-	if err == nil && (!s.owns(actor) || actor.GetMetadata().GetName() != ref.GetName()) {
-		return nil, status.Error(codes.FailedPrecondition, "Actor is not owned by this adapter")
+	raw, public := strings.CutPrefix(name, webPrefix)
+	if !public {
+		raw = strings.TrimPrefix(name, offlinePrefix)
 	}
-	return actor, err
+	compact, runner, _ := strings.Cut(raw, "-")
+	parsed, err := uuid.Parse(compact)
+	if err != nil {
+		return "", "", false
+	}
+	expected, err := actorName(parsed.String(), runner, public)
+	return parsed.String(), runner, err == nil && expected == name
 }
 
-func (s *Server) lookup(ctx context.Context, offline *ate.ObjectRef) (*ate.Actor, *ate.ObjectRef, error) {
-	actor, err := s.get(ctx, offline)
-	if status.Code(err) != codes.NotFound {
-		return actor, offline, err
+type workspace struct {
+	actor  *ate.Actor
+	id     string
+	runner string
+}
+
+func (s *Server) inventory(ctx context.Context) ([]workspace, error) {
+	var workspaces []workspace
+	query := &ate.ListActorsRequest{Atespace: s.space, Options: &ate.ListOptions{PageSize: 100}}
+	for {
+		page, err := s.control.ListActors(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		for _, actor := range page.GetActors() {
+			id, runner, ok := s.actorIdentity(actor)
+			if !ok {
+				continue
+			}
+			workspaces = append(workspaces, workspace{actor: actor, id: id, runner: runner})
+		}
+		query.Options.PageToken = page.GetNextPageToken()
+		if query.Options.PageToken == "" {
+			return workspaces, nil
+		}
 	}
-	web := &ate.ObjectRef{Atespace: s.space, Name: webPrefix + offline.GetName()}
-	actor, err = s.get(ctx, web)
-	return actor, web, err
+}
+
+func (s *Server) lookup(ctx context.Context, id string) (*ate.Actor, *ate.ObjectRef, error) {
+	if err := validateSandboxID(id); err != nil {
+		return nil, nil, err
+	}
+	workspaces, err := s.inventory(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, entry := range workspaces {
+		if entry.id == id {
+			return entry.actor, &ate.ObjectRef{Atespace: s.space, Name: entry.actor.GetMetadata().GetName()}, nil
+		}
+	}
+	return nil, nil, status.Error(codes.NotFound, "sandbox not found")
 }
 
 func (s *Server) getTemplate(ctx context.Context) (*ate.ActorTemplate, error) {
@@ -135,8 +181,8 @@ func checkTemplate(template *ate.ActorTemplate) error {
 }
 func (s *Server) validateRequest(request *pb.CreateSandboxRequest, template *ate.ActorTemplate) error {
 	if request.GetKind() != pb.SandboxKind_SANDBOX_KIND_WORKSPACE ||
-		len(request.GetVolumes()) != 0 || len(request.GetLabels()) != 1 || request.GetLabels()["runner_id"] != s.runnerID {
-		return status.Error(codes.InvalidArgument, "expected a workspace from the configured runner without volumes")
+		len(request.GetVolumes()) != 0 {
+		return status.Error(codes.InvalidArgument, "expected a workspace without volumes")
 	}
 	if err := validateEgress(request); err != nil {
 		return err
@@ -184,13 +230,12 @@ func capacityError() error {
 
 // CreateSandbox installs the requested egress policy before the first resume.
 func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxRequest) (*pb.CreateSandboxResponse, error) {
-	ref, err := s.ref(request.GetSandboxId())
-	if err != nil {
+	if err := validateSandboxID(request.GetSandboxId()); err != nil {
 		return nil, err
 	}
 	s.mutations.Lock()
 	defer s.mutations.Unlock()
-	if err = ctx.Err(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, status.FromContextError(err).Err()
 	}
 	template, err := s.getTemplate(ctx)
@@ -200,24 +245,47 @@ func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxReq
 	if err = s.validateRequest(request, template); err != nil {
 		return nil, err
 	}
-	actor, existingRef, err := s.lookup(ctx, ref)
-	if request.GetEgress() == pb.Egress_EGRESS_PUBLIC {
-		ref = &ate.ObjectRef{Atespace: s.space, Name: webPrefix + ref.Name}
+	workspaces, err := s.inventory(ctx)
+	if err != nil {
+		return nil, err
 	}
-	if err == nil && existingRef.GetName() != ref.GetName() {
-		return nil, status.Error(codes.FailedPrecondition, "cannot change workspace egress")
-	}
-	if status.Code(err) == codes.NotFound {
-		existing, listErr := s.ListSandboxes(ctx, &pb.ListSandboxesRequest{})
-		if listErr != nil {
-			return nil, listErr
+	public := request.GetEgress() == pb.Egress_EGRESS_PUBLIC
+	var actor *ate.Actor
+	ref := &ate.ObjectRef{Atespace: s.space}
+	for _, entry := range workspaces {
+		if entry.id == request.GetSandboxId() {
+			actor = entry.actor
+			ref.Name = actor.GetMetadata().GetName()
+			if strings.HasPrefix(ref.Name, webPrefix) != public {
+				return nil, status.Error(codes.FailedPrecondition, "cannot change workspace egress")
+			}
+			break
 		}
-		if len(existing.GetSandboxes()) >= int(s.capacity) {
+	}
+	if actor == nil {
+		if len(workspaces) >= int(s.capacity) {
 			return nil, capacityError()
+		}
+		ref.Name, err = actorName(request.GetSandboxId(), request.GetLabels()["runner_id"], public)
+		if err != nil {
+			return nil, err
 		}
 		actor, err = s.control.CreateActor(ctx, &ate.CreateActorRequest{Actor: &ate.Actor{
 			Metadata: &ate.ResourceMetadata{Atespace: s.space, Name: ref.GetName()}, ActorTemplate: s.templateRef(),
 		}})
+		if err == nil {
+			uid := actor.GetMetadata().GetUid()
+			if uid == "" {
+				return nil, status.Error(codes.FailedPrecondition, "Actor UID is missing")
+			}
+			extraLabels := maps.Clone(request.GetLabels())
+			delete(extraLabels, "runner_id")
+			if len(extraLabels) > 0 {
+				s.labelsMu.Lock()
+				s.extraLabelsByUID[uid] = extraLabels
+				s.labelsMu.Unlock()
+			}
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -258,11 +326,7 @@ func actorState(actor *ate.Actor) (pb.SandboxState, error) {
 
 // GetSandbox reports the state without waking an Actor.
 func (s *Server) GetSandbox(ctx context.Context, request *pb.GetSandboxRequest) (*pb.GetSandboxResponse, error) {
-	ref, err := s.ref(request.GetSandboxId())
-	if err != nil {
-		return nil, err
-	}
-	actor, ref, err := s.lookup(ctx, ref)
+	actor, ref, err := s.lookup(ctx, request.GetSandboxId())
 	if status.Code(err) == codes.NotFound {
 		return &pb.GetSandboxResponse{State: pb.SandboxState_SANDBOX_STATE_GONE}, nil
 	}
@@ -284,11 +348,7 @@ func (s *Server) GetSandbox(ctx context.Context, request *pb.GetSandboxRequest) 
 func (s *Server) StopSandbox(ctx context.Context, request *pb.StopSandboxRequest) (*pb.StopSandboxResponse, error) {
 	s.mutations.Lock()
 	defer s.mutations.Unlock()
-	ref, err := s.ref(request.GetSandboxId())
-	if err != nil {
-		return nil, err
-	}
-	actor, ref, err := s.lookup(ctx, ref)
+	actor, ref, err := s.lookup(ctx, request.GetSandboxId())
 	if err != nil {
 		return nil, err
 	}
@@ -312,11 +372,7 @@ func (s *Server) StopSandbox(ctx context.Context, request *pb.StopSandboxRequest
 func (s *Server) StartSandbox(ctx context.Context, request *pb.StartSandboxRequest) (*pb.StartSandboxResponse, error) {
 	s.mutations.Lock()
 	defer s.mutations.Unlock()
-	ref, err := s.ref(request.GetSandboxId())
-	if err != nil {
-		return nil, err
-	}
-	actor, ref, err := s.lookup(ctx, ref)
+	actor, ref, err := s.lookup(ctx, request.GetSandboxId())
 	if err != nil {
 		return nil, err
 	}
@@ -344,11 +400,7 @@ func (s *Server) StartSandbox(ctx context.Context, request *pb.StartSandboxReque
 func (s *Server) DeleteSandbox(ctx context.Context, request *pb.DeleteSandboxRequest) (*pb.DeleteSandboxResponse, error) {
 	s.mutations.Lock()
 	defer s.mutations.Unlock()
-	ref, err := s.ref(request.GetSandboxId())
-	if err != nil {
-		return nil, err
-	}
-	actor, ref, err := s.lookup(ctx, ref)
+	actor, ref, err := s.lookup(ctx, request.GetSandboxId())
 	if status.Code(err) == codes.NotFound {
 		return &pb.DeleteSandboxResponse{}, nil
 	}
@@ -363,39 +415,48 @@ func (s *Server) DeleteSandbox(ctx context.Context, request *pb.DeleteSandboxReq
 	if err != nil && status.Code(err) != codes.NotFound {
 		return nil, err
 	}
+	s.labelsMu.Lock()
+	delete(s.extraLabelsByUID, uid)
+	s.labelsMu.Unlock()
 	return &pb.DeleteSandboxResponse{}, nil
 }
 
 // ListSandboxes returns only Actors owned by this adapter, including stopped ones.
 func (s *Server) ListSandboxes(ctx context.Context, request *pb.ListSandboxesRequest) (*pb.ListSandboxesResponse, error) {
-	labels := map[string]string{"runner_id": s.runnerID}
 	result := &pb.ListSandboxesResponse{}
-	for key, value := range request.GetLabels() {
+	workspaces, err := s.inventory(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range workspaces {
+		s.labelsMu.RLock()
+		labels := maps.Clone(s.extraLabelsByUID[entry.actor.GetMetadata().GetUid()])
+		s.labelsMu.RUnlock()
+		if labels == nil {
+			labels = make(map[string]string)
+		}
+		if entry.runner != "" {
+			labels["runner_id"] = entry.runner
+		}
+		if !matches(labels, request.GetLabels()) {
+			continue
+		}
+		state, stateErr := actorState(entry.actor)
+		if stateErr != nil {
+			state = pb.SandboxState_SANDBOX_STATE_STOPPED
+		}
+		result.Sandboxes = append(result.Sandboxes, &pb.SandboxSummary{
+			SandboxId: entry.id, State: state, Labels: labels,
+		})
+	}
+	return result, nil
+}
+
+func matches(labels, filter map[string]string) bool {
+	for key, value := range filter {
 		if actual, ok := labels[key]; !ok || actual != value {
-			return result, nil
+			return false
 		}
 	}
-	query := &ate.ListActorsRequest{Atespace: s.space, Options: &ate.ListOptions{PageSize: 100}}
-	for {
-		page, err := s.control.ListActors(ctx, query)
-		if err != nil {
-			return nil, err
-		}
-		for _, actor := range page.GetActors() {
-			if !s.owns(actor) {
-				continue
-			}
-			state, stateErr := actorState(actor)
-			if stateErr != nil {
-				state = pb.SandboxState_SANDBOX_STATE_STOPPED
-			}
-			result.Sandboxes = append(result.Sandboxes, &pb.SandboxSummary{
-				SandboxId: strings.TrimPrefix(strings.TrimPrefix(actor.GetMetadata().GetName(), webPrefix), s.prefix), State: state, Labels: maps.Clone(labels),
-			})
-		}
-		query.Options.PageToken = page.GetNextPageToken()
-		if query.Options.PageToken == "" {
-			return result, nil
-		}
-	}
+	return true
 }

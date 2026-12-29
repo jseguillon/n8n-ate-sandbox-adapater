@@ -1,4 +1,4 @@
-// Command substrate-adapter manages Agent Substrate workspaces for one remote runner.
+// Command substrate-adapter manages Agent Substrate workspaces for remote runners.
 package main
 
 import (
@@ -82,14 +82,9 @@ func run() error {
 			slog.Warn("Closing ATE connection failed", "error", err)
 		}
 	}()
-	adapter, err := substrateadapter.New(ate.NewControlClient(controlConn), os.Getenv("SUBSTRATE_ATESPACE"), os.Getenv("SUBSTRATE_ACTOR_TEMPLATE"), os.Getenv("SUBSTRATE_ADAPTER_RUNNER_ID"), os.Getenv("SUBSTRATE_ROUTER_ORIGIN"), int32(capacity))
+	adapter, err := substrateadapter.New(ate.NewControlClient(controlConn), os.Getenv("SUBSTRATE_ATESPACE"), os.Getenv("SUBSTRATE_ACTOR_TEMPLATE"), os.Getenv("SUBSTRATE_ROUTER_ORIGIN"), int32(capacity))
 	if err != nil {
 		return err
-	}
-	if previous := os.Getenv("SUBSTRATE_PREVIOUS_ACTOR_TEMPLATE"); previous != "" {
-		if err := adapter.MigrateTemplate(previous); err != nil {
-			return err
-		}
 	}
 	slog.Warn("The experimental remote runtime uses an ActorTemplate with port 80 and NET_BIND_SERVICE")
 	serverTLS, err := serverTLSConfig(os.Getenv("SUBSTRATE_ADAPTER_TLS_CERT_FILE"), os.Getenv("SUBSTRATE_ADAPTER_TLS_KEY_FILE"))

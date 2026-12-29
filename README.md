@@ -60,7 +60,7 @@ make test
 
 The Kind installer creates `n8n-ate-helm` and installs the API and remote runner with the [official Sandbox Service chart 0.19.11](https://github.com/n8n-io/n8n-sandbox-service/tree/service/v1.20.0/charts/n8n-sandbox-service). The chart requests all four API and runner certificates from the [Kind cert-manager issuer](docs/examples/kind/certs/sandbox-ca.yaml). The adapter chart uses the ATE projected Service DNS certificate.
 
-The [values](docs/examples/kind/n8n-sandbox-service/values.yaml) select the official remote runner image, disable Sysbox scheduling and runtime settings, and project the ATE credentials. The chart names the StatefulSet `sandbox-sysbox-runner`. The adapter uses the pod name `sandbox-sysbox-runner-0` as the runner ID when it computes Actor names.
+The [values](docs/examples/kind/n8n-sandbox-service/values.yaml) select the official remote runner image, disable Sysbox scheduling and runtime settings, and project the ATE credentials. The chart names the StatefulSet `sandbox-sysbox-runner`. The registration test checks the number of healthy runners.
 
 Chart 0.19.11 lacks runner ServiceAccount and security context values. The installer starts with zero runner replicas, creates the [ServiceAccount](docs/examples/kind/n8n-sandbox-service/runner-service-account.yaml) authorized by ATE, applies [runner-patch.yaml](docs/examples/kind/n8n-sandbox-service/runner-patch.yaml) with `kubectl patch`, then scales to one. The patch and scale are outside Helm. Recheck both before upgrading a live release. Restarting a runner can delete workspaces.
 
@@ -89,9 +89,30 @@ Use `kubectl -n sandbox-system get pods` and `kubectl -n sandbox-system logs sts
 
 To delete a cluster and its data, use `kind delete cluster --name n8n-ate-helm`. Keep the registry while another cluster uses it. Deleting the Kind cluster also removes its local SQLite storage.
 
+## Shared runners
+
+Use a dedicated Atespace for each adapter. Several n8n runners can share the adapter. Each runner keeps its own in-memory inventory.
+
+- **Create.** Sandbox Service supplies the sandbox UUID. The adapter names the Actor using the egress prefix (`off-` or `web-`), the UUID without dashes and the creating runner's `runner_id` if supplied. The name is visible in ATE and routing headers.
+- **List.** Each runner requests its own sandboxes for capacity reporting and startup cleanup. The adapter filters by `runner_id` only when requested. It recovers this label from the Actor name after an adapter restart. Other labels live only in adapter memory.
+- **Get, start, stop and delete.** For authenticated calls, the adapter looks up the sandbox by UUID in its Atespace. It does not check the calling runner's ID or the Actor's template.
+- **Execute commands.** The runner sends commands directly to the ATE router using the `ate-target-actor` header supplied by the adapter.
+
+For example, if runner 0 creates a sandbox and runner 1 has no local record of it, runner 1 returns `ErrSandboxNotFound` when asked to wake it. The request never reaches the adapter.
+
+The shared adapter cannot find Actors whose names contain a runner-specific hash. Keep these Actors in a separate Atespace and leave their adapter running until Sandbox Service has deleted all corresponding sandboxes. Suspended sandboxes still need that adapter to resume.
+
+## Limitations
+
+**Runner IDs are limited to 26 characters.** The Sandbox Service chart uses the full pod name, including the StatefulSet ordinal. For example, `sandbox-sysbox-runner-0` uses 23 characters. Allow room for the highest ordinal you plan to run.
+
+ATE limits Actor names to 63 characters. The four-character prefix, 32 hexadecimal UUID digits and one separator use 37 characters. The adapter applies the remaining 26-character limit to both public and offline workspaces.
+
+Runner IDs (`runner_id`) must contain only lowercase ASCII letters, digits and hyphens. They must start and end with a letter or digit. The adapter rejects invalid or oversized IDs with gRPC `InvalidArgument` before creating the Actor.
+
 ## Deployment contract
 
-See the [runner values](docs/examples/kind/n8n-sandbox-service/values.yaml) and [adapter chart](charts/substrate-adapter/README.md). Give the adapter ServiceAccount editor access only in its own Atespace. Mount the ATE API trust bundle and projected token, a gRPC server certificate and the shared adapter token. Allow only the runner identity at router ingress. Match runner ID, CPU, memory and image digest to the adapter and template. The generated Go bindings in internal/pb come from the pinned service protocol.
+See the [runner values](docs/examples/kind/n8n-sandbox-service/values.yaml) and [adapter chart](charts/substrate-adapter/README.md). Give the adapter ServiceAccount editor access only in its own Atespace. Mount the ATE API trust bundle and projected token, a gRPC server certificate and the shared adapter token. Allow only the runner identity at router ingress. Match CPU, memory and image digest to the adapter and template. The generated Go bindings in internal/pb come from the pinned service protocol.
 
 ## Idle suspension
 
@@ -106,7 +127,7 @@ The Kind example allows 16 workspaces. Suspended workspaces still count toward t
 If ATE reports `no worker has room for the actor`, check the WorkerPool separately. Fresh local Kind deployments use three workers, each requesting 1 CPU and 4 GiB of memory with a 3 CPU limit. Set `ATE_WORKER_COUNT` before first deployment on smaller hosts. CI uses one worker. To add capacity to an existing installation without restarting the runner, increase the WorkerPool replica count.
 
 ```sh
-kubectl -n sandbox-workers patch workerpool ci-n8n-workspaces --type=merge -p '{"spec":{"replicas":3}}'
+kubectl -n sandbox-workers patch workerpool n8n-workspaces --type=merge -p '{"spec":{"replicas":3}}'
 kubectl -n sandbox-workers get workerpool
 ```
 
@@ -114,7 +135,7 @@ kubectl -n sandbox-workers get workerpool
 
 The adapter requires a ROOTFS ActorTemplate with a ready golden snapshot tag. The Kind installer waits up to five minutes for the template controller. A missing tag makes the adapter temporarily unavailable. A failed build or disabled golden snapshots prevent readiness. Individual workspace suspensions still use synchronous durability.
 
-When switching an existing deployment to a new template with the same image and limits, set `SUBSTRATE_PREVIOUS_ACTOR_TEMPLATE` to the original name before starting the adapter. Keep it set to retain the original Actor name prefix. Existing Actors keep their template. New Actors use the golden template. Update the adapter alone to avoid runner cleanup.
+The configured ActorTemplate applies to new Actors. Existing Actors keep their template and remain accessible by UUID. Update the adapter alone to avoid runner cleanup.
 
 ## Workspace network access
 

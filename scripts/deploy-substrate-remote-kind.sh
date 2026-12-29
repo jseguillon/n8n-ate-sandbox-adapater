@@ -18,7 +18,6 @@ cd "$root"
 : "${ROUTER_ORIGIN:=https://atenet-router.ate-system.svc:443}"
 : "${ATE_API_ENDPOINT:=api.ate-system.svc:443}"
 : "${ATE_TOKEN_AUDIENCE:=api.ate-system.svc}"
-: "${RUNNER_ID:=sandbox-sysbox-runner-0}"
 : "${ADAPTER_IMAGE:=n8n-substrate-adapter:kind}"
 [[ $SANDBOX_IMAGE =~ @sha256:[a-f0-9]{64}$ ]] || {
 	echo "SANDBOX_IMAGE must be pinned by digest" >&2
@@ -30,7 +29,7 @@ cd "$root"
 }
 
 export SERVICE_NS ATESPACE ACTOR_TEMPLATE ATE_WORKLOAD SANDBOX_IMAGE ROUTER_ORIGIN
-export ATE_API_ENDPOINT ATE_TOKEN_AUDIENCE RUNNER_ID ADAPTER_IMAGE
+export ATE_API_ENDPOINT ATE_TOKEN_AUDIENCE ADAPTER_IMAGE
 for tool in kubectl helm docker envsubst make; do
 	command -v "$tool" >/dev/null || {
 		echo "Missing required tool: $tool" >&2
@@ -99,7 +98,7 @@ kind load docker-image --name "$KIND_CLUSTER" "$ADAPTER_IMAGE"
 helm upgrade --install substrate-remote-adapter charts/substrate-adapter \
 	--kube-context "$context" --namespace "$SERVICE_NS" \
 	--set-string image.repository="${ADAPTER_IMAGE%:*}" --set-string image.tag="${ADAPTER_IMAGE##*:}" \
-	--set-string runner.id="$RUNNER_ID" --set-string ate.atespace="$ATESPACE" \
+	--set-string ate.atespace="$ATESPACE" \
 	--set-string ate.actorTemplate="$ACTOR_TEMPLATE" --set-string ate.apiEndpoint="$ATE_API_ENDPOINT" \
 	--set-string ate.tokenAudience="$ATE_TOKEN_AUDIENCE" --set-string ate.routerOrigin="$ROUTER_ORIGIN" \
 	--wait --timeout 3m

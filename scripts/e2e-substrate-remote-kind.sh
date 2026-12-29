@@ -35,11 +35,9 @@ export KUBECONFIG="$work/kubeconfig"
 if $local_run; then
 	export KIND_CLUSTER=n8n-ate-helm
 	api_port=18081
-	image_path=n8n-helm
 	worker_count=${ATE_WORKER_COUNT:-3}
 else
 	api_port=18080
-	image_path=n8n-ci
 	worker_count=1
 	export KIND_CLUSTER="n8n-remote-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 fi
@@ -47,10 +45,11 @@ fi
 	echo "ATE_WORKER_COUNT must be a positive integer" >&2
 	exit 1
 }
-export SERVICE_NS=sandbox-system ATESPACE=ci-workspaces ACTOR_TEMPLATE=ci-golden-rootfs ATE_WORKLOAD=ci-n8n-workspaces
+export SERVICE_NS=sandbox-system ATESPACE=n8n-workspaces ACTOR_TEMPLATE=n8n-golden-rootfs ATE_WORKLOAD=n8n-workspaces
 export ATE_API_ENDPOINT=api.ate-system.svc:443 ATE_TOKEN_AUDIENCE=api.ate-system.svc
 export ROUTER_ORIGIN=https://atenet-router.ate-system.svc:443
-export RUNNER_ID=sandbox-sysbox-runner-0
+runner_count=1
+if ! $local_run; then runner_count=2; fi
 ate_version=v1.0.1
 ate_images=ghcr.io/agent-substrate/substrate
 worker_ns=sandbox-workers
@@ -182,7 +181,7 @@ envsubst <docs/examples/kind/substrate/access-policy.yaml | ate create access-po
 echo '::endgroup::'
 
 echo '::group::Build the workspace image and create Sandbox Service secrets'
-image="localhost:5001/$image_path/workspace:smoke"
+image="localhost:5001/n8n-helm/workspace:smoke"
 docker build -f Dockerfile.workspace -t "$image" .
 docker push "$image"
 export SANDBOX_IMAGE
@@ -228,6 +227,11 @@ openssl rand -hex 32 | tr -d '\n' | kubectl --context "$context" -n "$SERVICE_NS
 helm install n8n oci://ghcr.io/n8n-io/n8n-helm-chart/n8n --version 2.1.0 \
 	--kube-context "$context" --namespace "$SERVICE_NS" \
 	-f docs/examples/kind/n8n/values.yaml --wait --timeout 5m
+if ((runner_count > 1)); then
+	kubectl --context "$context" -n "$SERVICE_NS" scale statefulset sandbox-sysbox-runner --replicas="$runner_count"
+	# The API can register a runner before Kubernetes publishes its pod DNS record.
+	kubectl --context "$context" -n "$SERVICE_NS" rollout status statefulset/sandbox-sysbox-runner --timeout=180s
+fi
 k -n "$SERVICE_NS" port-forward --address 127.0.0.1 service/sandbox-api "$api_port:8080" >"$work/port-forward.log" 2>&1 &
 forward_pid=$!
 api_url=http://127.0.0.1:$api_port
@@ -235,7 +239,7 @@ printf 'X-Api-Key: %s\n' "$api_key" >"$work/api-header"
 api() { curl --noproxy '*' -fsS --max-time 180 -H @"$work/api-header" "$@"; }
 runner_ready() {
 	api "$api_url/admin/runners" 2>/dev/null |
-		jq -e --arg runner "$RUNNER_ID" 'any(.runners[]?; .id == $runner and .healthy and (.cordoned | not))' >/dev/null
+		jq -e --argjson count "$runner_count" '[.runners[]? | select(.healthy and (.cordoned | not))] | length == $count' >/dev/null
 }
 wait_for 'remote runner registration' 100 runner_ready
 
@@ -270,8 +274,25 @@ create() {
 		}
 }
 # The n8n Assistant asks for public egress even for local commands.
+# Wait for the first heartbeat so the API selects the less loaded runner.
+used_runners() {
+	api "$api_url/admin/runners" | jq -e --argjson count "$1" '[.runners[]? | select(.capacity_used == 1)] | length == $count' >/dev/null
+}
 left=$(create left none)
+if ((runner_count > 1)); then wait_for 'first runner reports one sandbox' 45 used_runners 1; fi
 right=$(create right public)
+if ((runner_count > 1)); then
+	wait_for 'one sandbox per runner' 45 used_runners 2
+	kubectl --context "$context" -n "$SERVICE_NS" rollout restart deployment/substrate-remote-adapter
+	kubectl --context "$context" -n "$SERVICE_NS" rollout status deployment/substrate-remote-adapter --timeout=120s
+	# Wait for fresh heartbeats so cached counts cannot satisfy this check.
+	restarted_at=$(date +%s)
+	inventory_recovered() {
+		api "$api_url/admin/runners" | jq -e --argjson since "$restarted_at" '[.runners[] | select(.healthy and .last_seen > $since and .capacity_used == 1)] | length == 2' >/dev/null
+	}
+	wait_for 'both runners report their sandbox after adapter restart' 90 inventory_recovered
+	echo 'PASS: both runners report one sandbox after adapter restart' | tee -a "$artifacts/steps.txt"
+fi
 [[ $left != "$right" ]] || {
 	echo '::error::Expected distinct workspace IDs'
 	exit 1
@@ -316,10 +337,9 @@ jq -es --arg marker "$left_marker" '([.[] | select(.type == "stdout") | .data] |
 		exit 1
 	}
 echo 'PASS: streamed exec for the left workspace'
-# The runner header uses the deterministic per-runner Actor name. Observe the
-# Actor in ATE as well as the Sandbox Service status to prove a real suspend.
-prefix=$(printf '%s' "$ATESPACE/$ACTOR_TEMPLATE/$RUNNER_ID" | sha256sum | cut -c1-16)
-left_actor="nr-$prefix-$left"
+# Find the Actor by UUID regardless of which runner handled creation.
+left_actor=$(ate get actors --atespace "$ATESPACE" -o json |
+	jq -er --arg prefix "off-${left//-/}-" '[.actors[].metadata.name | select(startswith($prefix))] | select(length == 1) | .[0]')
 actor() { ate get actor "$left_actor" --atespace "$ATESPACE" -o json; }
 actor >"$artifacts/actor-before.json"
 left_uid=$(jq -er '.metadata.uid | select(length > 0)' "$artifacts/actor-before.json")

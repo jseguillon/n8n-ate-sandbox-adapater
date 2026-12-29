@@ -4,5 +4,5 @@ Runner endpoint (SANDBOX_RUNNER_REMOTE_ADAPTER_ADDR)
 Grant the ATE editor role in {{ .Values.ate.atespace }} to
   user:system:serviceaccount:{{ .Release.Namespace }}:{{ include "substrate-adapter.account" . }}
 
-Use runner ID {{ .Values.runner.id }} and capacity {{ .Values.runner.capacity }}.
+Shared adapter capacity is {{ .Values.runner.capacity }}.
 The readiness probe checks the TLS listener. Check runner registration to verify ATE access.
