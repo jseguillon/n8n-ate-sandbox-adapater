@@ -91,11 +91,14 @@ To delete a cluster and its data, use `kind delete cluster --name n8n-ate-helm`.
 
 ## Shared runners
 
-Use a dedicated Atespace for each adapter. Any authenticated runner can manage sandboxes by UUID. The adapter recognizes Actors by name within that Atespace, regardless of their template. Sandbox Service supplies the sandbox UUID.
+Use a dedicated Atespace for each adapter. Several n8n runners can share the adapter. Each runner keeps its own in-memory inventory.
 
-Actor names contain the egress prefix (`off-` for offline or `web-` for public), the UUID without dashes and the creating runner's ID if supplied. The ID is visible in ATE and routing headers.
+- **Create.** Sandbox Service supplies the sandbox UUID. The adapter names the Actor using the egress prefix (`off-` or `web-`), the UUID without dashes and the creating runner's `runner_id` if supplied. The name is visible in ATE and routing headers.
+- **List.** Each runner requests its own sandboxes for capacity reporting and startup cleanup. The adapter filters by `runner_id` only when requested. It recovers this label from the Actor name after an adapter restart. Other labels live only in adapter memory.
+- **Get, start, stop and delete.** For authenticated calls, the adapter looks up the sandbox by UUID in its Atespace. It does not check the calling runner's ID or the Actor's template.
+- **Execute commands.** The runner sends commands directly to the ATE router using the `ate-target-actor` header supplied by the adapter.
 
-The adapter restores `runner_id` from the Actor name for capacity reporting and startup cleanup. Additional labels are cached in memory and disappear on adapter restart.
+For example, if runner 0 creates a sandbox and runner 1 has no local record of it, runner 1 returns `ErrSandboxNotFound` when asked to wake it. The request never reaches the adapter.
 
 Use a separate Atespace for Actors with runner-specific name hashes. The shared adapter cannot discover those Actors. Keep their adapter running until their workspaces drain.
 
