@@ -1,0 +1,56 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "timezone": "Europe/Paris",
+  "ignorePaths": ["**/node_modules/**", "**/vendor/**", "charts/substrate-adapter/values.yaml"],
+  "schedule": ["* 0-7 * * 1"],
+  "enabledManagers": ["gomod", "github-actions", "dockerfile", "helm-values", "custom.regex"],
+  "customManagers": [
+    {
+      "description": "RemoteRuntime protobuf and generated Go bindings",
+      "customType": "regex",
+      "managerFilePatterns": ["/^internal/pb/service\\.version$/"],
+      "matchStrings": ["service/v(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
+      "datasourceTemplate": "github-tags",
+      "depNameTemplate": "n8n-io/n8n-sandbox-service",
+      "extractVersionTemplate": "^service/v(?<version>\\d+\\.\\d+\\.\\d+)$",
+      "versioningTemplate": "semver"
+    },
+    {
+      "description": "OCI charts installed by Helm",
+      "customType": "regex",
+      "managerFilePatterns": ["/^scripts/(deploy|e2e)-substrate-remote-kind\\.sh$/"],
+      "matchStrings": ["oci://(?<depName>[^\\s]+)\\s+(?:\\\\\\s+)?--version (?<currentValue>v?\\d+\\.\\d+\\.\\d+)"],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "semver-coerced"
+    },
+    {
+      "description": "Offline Assistant SDK",
+      "customType": "regex",
+      "managerFilePatterns": ["/^Dockerfile\\.workspace$/"],
+      "matchStrings": ["@n8n/workflow-sdk@(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
+      "depNameTemplate": "@n8n/workflow-sdk",
+      "datasourceTemplate": "npm"
+    }
+  ],
+  "packageRules": [
+    {
+      "groupName": "Sandbox Service release",
+      "matchDepNames": [
+        "n8n-io/n8n-sandbox-service",
+        "ghcr.io/n8n-io/n8n-sandbox-service/n8n-sandbox-service",
+        "docker.io/n8nio/n8n-sandbox-service-sandbox"
+      ],
+      "separateMajorMinor": false
+    },
+    {
+      "groupName": "n8n and offline workflow SDK",
+      "matchDepNames": ["docker.io/n8nio/n8n", "@n8n/workflow-sdk"],
+      "separateMajorMinor": false
+    },
+    {
+      "matchDepNames": ["@n8n/workflow-sdk"],
+      "followTag": "stable"
+    }
+  ]
+}

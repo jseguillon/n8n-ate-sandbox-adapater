@@ -156,6 +156,14 @@ On other installations, enforce equivalent exclusions for resolved addresses and
 
 The router uses port 80 and the ActorTemplate adds `NET_BIND_SERVICE`. Suspending a running Actor waits for its ROOTFS snapshot to reach durable storage. Resume preserves files only. Code sandboxes and shared volumes are unsupported. The Kind example gives n8n an administrative API credential over internal HTTP. Review credential scope, network access and storage before sharing a deployment.
 
+## Dependency updates
+
+Enable the Renovate GitHub App on this repository. Renovate proposes updates on Mondays between midnight and 08:00 Paris time. It tracks Go modules, GitHub Actions, container images, OCI charts, the Sandbox Service release and the offline workflow SDK.
+
+The **Check n8n dependencies** GitHub Actions job checks pull requests that touch these n8n dependencies. It compares the workspace base image tag, Helm chart version and generated RemoteRuntime Go files with the release in `internal/pb/service.version`. It also checks that the offline SDK version matches the n8n release selected for Kind.
+
+Run `make check-n8n-dependencies` locally with Python 3 and internet access. If the Go files differ, run `make sync-bindings` to copy both files from the selected release. Review the diff, repeat the check and run `make test`.
+
 ## GitHub Actions
 
 Push to main or dispatch the workflow to run Go checks and install the adapter with Helm in a disposable Kind cluster. After **Go checks** and **Kind tests** succeed on main, the separate **Publish adapter** workflow publishes only the tested adapter as `ghcr.io/jseguillon/n8n-ate-sandbox-adapater:<commit-sha>`. The workflow verifies the published digest. Enable package write access for GitHub Actions.
