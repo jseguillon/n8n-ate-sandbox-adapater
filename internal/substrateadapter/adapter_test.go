@@ -83,7 +83,7 @@ func (m *memoryControl) DeleteActor(_ context.Context, request *ate.DeleteActorR
 	return before, nil
 }
 
-func newTestWorkspace(t *testing.T) (*Server, *memoryControl, *pb.CreateSandboxRequest) {
+func newTestWorkspace(t testing.TB) (*Server, *memoryControl, *pb.CreateSandboxRequest) {
 	t.Helper()
 	ctx := t.Context()
 	digest := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -314,10 +314,28 @@ func TestZeroCapacity(t *testing.T) {
 	}
 }
 
+// Concurrent creates need separate Actors. The shared memoryControl stores only one.
+type concurrentCreateControl struct {
+	*memoryControl
+	created chan string
+}
+
+func (control *concurrentCreateControl) CreateActor(_ context.Context, request *ate.CreateActorRequest, _ ...grpc.CallOption) (*ate.Actor, error) {
+	actor := request.GetActor()
+	actor.Metadata.Uid = "uid-" + actor.Metadata.Name
+	actor.Status = &ate.ActorStatus{State: ate.ActorState_ACTOR_STATE_RUNNING}
+	control.created <- actor.Metadata.Name
+	return actor, nil
+}
+
 func TestConcurrentRunners(t *testing.T) {
 	adapter, fake, request := newTestWorkspace(t)
 	request.Egress = pb.Egress_EGRESS_NONE
 	results := make(chan error, 2)
+
+	fake.policy = &ate.EgressPolicy{}
+	created := make(chan string, 2)
+	adapter.control = &concurrentCreateControl{memoryControl: fake, created: created}
 
 	// Each runner can create its own workspace.
 	for runner, id := range map[string]string{
@@ -341,8 +359,12 @@ func TestConcurrentRunners(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if fake.creates != 2 {
-		t.Fatalf("created %d Actors, want 2", fake.creates)
+	if len(created) != 2 {
+		t.Fatalf("created %d Actors, want 2", len(created))
+	}
+	first, second := <-created, <-created
+	if first == second {
+		t.Fatal("expected two distinct Actors")
 	}
 }
 
