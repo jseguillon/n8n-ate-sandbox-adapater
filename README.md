@@ -108,7 +108,7 @@ The shared adapter cannot find Actors whose names contain a runner-specific hash
 
 ATE limits Actor names to 63 characters. The four-character prefix, 32 hexadecimal UUID digits and one separator use 37 characters. The adapter applies the remaining 26-character limit to both public and offline workspaces.
 
-Use lowercase ASCII letters, digits and hyphens. Start and end with a letter or digit. The adapter rejects invalid or oversized IDs with gRPC `InvalidArgument` before creating the Actor.
+Runner IDs (`runner_id`) must contain only lowercase ASCII letters, digits and hyphens. They must start and end with a letter or digit. The adapter rejects invalid or oversized IDs with gRPC `InvalidArgument` before creating the Actor.
 
 ## Deployment contract
 
