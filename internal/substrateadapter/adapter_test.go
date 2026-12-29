@@ -230,6 +230,8 @@ func TestSharedRunners(t *testing.T) {
 	if first.Metadata.Name != "off-"+strings.ReplaceAll(id, "-", "")+"-runner-0" {
 		t.Fatal("unexpected Actor name")
 	}
+
+	// Keep the first Actor in the fake inventory while runner-1 creates a second sandbox.
 	fake.others = []*ate.Actor{first}
 	fake.actor = nil
 	request.Labels = map[string]string{"runner_id": "runner-1"}
@@ -237,6 +239,8 @@ func TestSharedRunners(t *testing.T) {
 	if _, err := adapter.CreateSandbox(ctx, request); err != nil {
 		t.Fatal(err)
 	}
+
+	// A sandbox must match every requested label, including the runner ID.
 	for _, test := range []struct {
 		filter map[string]string
 		count  int
@@ -256,6 +260,8 @@ func TestSharedRunners(t *testing.T) {
 			t.Fatal("wrong owner")
 		}
 	}
+
+	// A fresh adapter must recover each runner ID from the Actor name alone.
 	restarted, err := New(fake, adapter.space, adapter.template, adapter.router, 2)
 	if err != nil {
 		t.Fatal(err)
@@ -266,9 +272,13 @@ func TestSharedRunners(t *testing.T) {
 			t.Fatalf("inventory after restart for %s: %v %v", runner, list, err)
 		}
 	}
+
+	// Both slots are full. Repeating runner-1's request must succeed without creating a third Actor.
 	if _, err := adapter.CreateSandbox(ctx, request); err != nil || fake.creates != 2 {
 		t.Fatalf("repeat create at capacity: creates=%d, error=%v", fake.creates, err)
 	}
+
+	// A new UUID needs a free slot, so the same adapter must reject it.
 	request.SandboxId = "54a1f95a-411a-45b0-a470-f303eb64b85b"
 	if _, err := adapter.CreateSandbox(ctx, request); status.Code(err) != codes.ResourceExhausted {
 		t.Fatalf("shared capacity: %v", err)
@@ -280,6 +290,8 @@ func TestConcurrentRunners(t *testing.T) {
 	adapter.capacity = 1
 	request.Egress = pb.Egress_EGRESS_NONE
 	results := make(chan error, 2)
+
+	// Two runners compete for one slot. Either can win, but only one create can succeed.
 	for runner, id := range map[string]string{
 		"one": request.SandboxId,
 		"two": "1d28980f-490a-400a-a124-b51bd964dc14",
@@ -407,6 +419,8 @@ func TestRunnerInventoryAcrossPages(t *testing.T) {
 		Metadata:      &ate.ResourceMetadata{Atespace: adapter.space, Name: name},
 		ActorTemplate: adapter.templateRef(),
 	}
+
+	// Only the second page matches the runner filter, even though both Actors share a UUID.
 	pages := &pagedActorControl{pagesByToken: map[string]*ate.ListActorsResponse{
 		"":       {Actors: []*ate.Actor{fake.actor}, NextPageToken: "second"},
 		"second": {Actors: []*ate.Actor{duplicate}},
