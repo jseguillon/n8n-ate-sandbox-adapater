@@ -508,8 +508,21 @@ if $postgres_guide; then
 	ate get actor "$survivor" --atespace "$ATESPACE" -o json | jq -e --arg uid "$survivor_uid" '.metadata.uid==$uid and .status.state=="ACTOR_STATE_RUNNING"' >/dev/null
 	ate delete actor "$survivor" --atespace "$ATESPACE"
 	# A gateway HTTP response bypasses the remote runner's transport error path.
+	# Cut existing connections before the 18s idle sweep can forget the sandbox.
+	# Waiting for the router's graceful drain can exceed that interval.
+	k -n ate-system get pods -l app=atenet-router -o json | jq -er '
+	 .items[] | .spec.nodeName as $node | .status.containerStatuses[] |
+	 select(.name=="atenet-router" or .name=="envoy") |
+	 [$node, (.containerID | split("//")[1])] | @tsv' >"$work/router-containers"
 	k -n ate-system scale deployment/atenet-router --replicas=0
-	k -n ate-system delete pods -l app=atenet-router --grace-period=1 --timeout=30s
+	while read -r router_node router_id; do
+		[[ $router_node == "$KIND_CLUSTER"-* && $router_id =~ ^[0-9a-f]{64}$ ]]
+		docker exec "$router_node" ctr -n k8s.io tasks kill --signal SIGKILL "$router_id"
+	done <"$work/router-containers"
+	router_offline() {
+		k -n ate-system get endpointslices -l kubernetes.io/service-name=atenet-router -o json | jq -e '[.items[].endpoints[]? | select(.conditions.ready)] | length==0' >/dev/null
+	}
+	wait_for 'router endpoints withdrawn' 8 router_offline
 	status=$(curl --noproxy '*' -sS --max-time 30 -H @"$work/api-header" -o "$work/missing.json" -w '%{http_code}' "$api_url/sandboxes/$right/files/content?path=$path")
 	assert_equal 'missing workspace HTTP status' 404 "$status"
 	k -n "$SERVICE_NS" logs deployment/substrate-remote-adapter >"$work/lifecycle.log"
