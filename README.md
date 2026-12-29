@@ -100,7 +100,7 @@ Use a dedicated Atespace for each adapter. Several n8n runners can share the ada
 
 For example, if runner 0 creates a sandbox and runner 1 has no local record of it, runner 1 returns `ErrSandboxNotFound` when asked to wake it. The request never reaches the adapter.
 
-Use a separate Atespace for Actors with runner-specific name hashes. The shared adapter cannot discover those Actors. Keep their adapter running until their workspaces drain.
+The shared adapter cannot find Actors whose names contain a runner-specific hash. Keep these Actors in a separate Atespace and leave their adapter running until Sandbox Service has deleted all corresponding sandboxes. Suspended sandboxes still need that adapter to resume.
 
 ## Limitations
 
