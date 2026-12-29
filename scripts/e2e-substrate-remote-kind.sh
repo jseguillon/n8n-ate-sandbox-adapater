@@ -339,7 +339,7 @@ jq -es --arg marker "$left_marker" '([.[] | select(.type == "stdout") | .data] |
 echo 'PASS: streamed exec for the left workspace'
 # Find the Actor by UUID regardless of which runner handled creation.
 left_actor=$(ate get actors --atespace "$ATESPACE" -o json |
-	jq -er --arg prefix "nr-${left//-/}-" '[.actors[].metadata.name | select(startswith($prefix))] | select(length == 1) | .[0]')
+	jq -er --arg prefix "off-${left//-/}-" '[.actors[].metadata.name | select(startswith($prefix))] | select(length == 1) | .[0]')
 actor() { ate get actor "$left_actor" --atespace "$ATESPACE" -o json; }
 actor >"$artifacts/actor-before.json"
 left_uid=$(jq -er '.metadata.uid | select(length > 0)' "$artifacts/actor-before.json")

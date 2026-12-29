@@ -93,7 +93,7 @@ To delete a cluster and its data, use `kind delete cluster --name n8n-ate-helm`.
 
 Use a dedicated Atespace for each adapter. Any authenticated runner can manage sandboxes by UUID. The adapter recognizes Actors by name within that Atespace, regardless of their template. Sandbox Service supplies the sandbox UUID.
 
-Actor names contain the egress prefix (`nr-` for offline or `web-` for public), the UUID without dashes and the creating runner's ID if supplied. The ID is visible in ATE and routing headers. A retry from another runner keeps the same Actor and runner label.
+Actor names contain the egress prefix (`off-` for offline or `web-` for public), the UUID without dashes and the creating runner's ID if supplied. The ID is visible in ATE and routing headers. A retry from another runner keeps the same Actor and runner label.
 
 The adapter restores `runner_id` from the Actor name for capacity reporting and startup cleanup. Additional labels are cached in memory and disappear on adapter restart.
 
@@ -103,7 +103,7 @@ Use a separate Atespace for Actors with runner-specific name hashes. The shared 
 
 **Runner IDs are limited to 26 characters.** The Sandbox Service chart uses the full pod name, including the StatefulSet ordinal. For example, `sandbox-sysbox-runner-0` uses 23 characters. Allow room for the highest ordinal you plan to run.
 
-ATE limits Actor names to 63 characters. The `web-` prefix, 32 hexadecimal UUID digits and one separator use 37 characters. The adapter applies the remaining 26-character limit to both public and offline workspaces.
+ATE limits Actor names to 63 characters. The four-character prefix, 32 hexadecimal UUID digits and one separator use 37 characters. The adapter applies the remaining 26-character limit to both public and offline workspaces.
 
 Use lowercase ASCII letters, digits and hyphens. Start and end with a letter or digit. The adapter rejects invalid or oversized IDs with gRPC `InvalidArgument` before creating the Actor.
 

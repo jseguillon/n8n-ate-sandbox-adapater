@@ -61,7 +61,7 @@ func validateSandboxID(id string) error {
 // ATE limits names to 63 characters. The UUID uses 32 hex digits so the
 // runner ID fits without truncation. An absent runner label has no suffix.
 func actorName(id, runner string, public bool) (string, error) {
-	prefix := "nr-"
+	prefix := offlinePrefix
 	if public {
 		prefix = webPrefix
 	}
@@ -86,9 +86,13 @@ func (s *Server) actorIdentity(actor *ate.Actor) (id, runner string, ok bool) {
 		return "", "", false
 	}
 	name := meta.GetName()
+	// Normalize only for parsing. Routing uses the actual Actor name.
+	if suffix, ok := strings.CutPrefix(name, "nr-"); ok {
+		name = offlinePrefix + suffix
+	}
 	raw, public := strings.CutPrefix(name, webPrefix)
 	if !public {
-		raw = strings.TrimPrefix(name, "nr-")
+		raw = strings.TrimPrefix(name, offlinePrefix)
 	}
 	compact, runner, _ := strings.Cut(raw, "-")
 	parsed, err := uuid.Parse(compact)

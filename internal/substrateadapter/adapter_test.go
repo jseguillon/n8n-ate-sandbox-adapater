@@ -227,7 +227,7 @@ func TestSharedRunners(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := fake.actor
-	if first.Metadata.Name != "nr-"+strings.ReplaceAll(id, "-", "")+"-runner-0" {
+	if first.Metadata.Name != "off-"+strings.ReplaceAll(id, "-", "")+"-runner-0" {
 		t.Fatal("unexpected Actor name")
 	}
 	request.Labels = map[string]string{"runner_id": "runner-1"}
@@ -346,6 +346,20 @@ func TestUUIDAfterAdapterRestart(t *testing.T) {
 	}
 }
 
+func TestExistingOfflineActorRouting(t *testing.T) {
+	adapter, fake, request := newTestWorkspace(t)
+	request.Egress = pb.Egress_EGRESS_NONE
+	if _, err := adapter.CreateSandbox(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+	name := "nr-" + strings.ReplaceAll(request.SandboxId, "-", "") + "-runner"
+	fake.actor.Metadata.Name = name
+	_, ref, err := adapter.lookup(t.Context(), request.SandboxId)
+	if err != nil || ref.GetName() != name {
+		t.Fatalf("offline Actor lookup: %v, %v", ref, err)
+	}
+}
+
 func TestPublicActorNameLimit(t *testing.T) {
 	adapter, fake, request := newTestWorkspace(t)
 	for _, invalid := range []string{"runner.example", strings.Repeat("x", 27)} {
@@ -418,10 +432,10 @@ func TestInventoryIgnoresNonCanonicalActorNames(t *testing.T) {
 	}
 	compact := strings.ReplaceAll(request.SandboxId, "-", "")
 	for _, name := range []string{
-		"nr-invalid-uuid",
+		"off-invalid-uuid",
 		"other-" + compact + "-runner",
 		"web-" + request.SandboxId + "-runner",
-		"nr-" + compact + "-" + strings.Repeat("x", 27),
+		"off-" + compact + "-" + strings.Repeat("x", 27),
 	} {
 		fake.others = append(fake.others, &ate.Actor{
 			Metadata:      &ate.ResourceMetadata{Atespace: adapter.space, Name: name},

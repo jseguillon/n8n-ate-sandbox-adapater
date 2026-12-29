@@ -20,7 +20,10 @@ import (
 var blockedCIDRs string
 
 // StartSandbox carries only an ID. The name records which policy to verify.
-const webPrefix = "web-"
+const (
+	offlinePrefix = "off-"
+	webPrefix     = "web-"
+)
 
 func validateEgress(request *pb.CreateSandboxRequest) error {
 	switch request.GetEgress() {
