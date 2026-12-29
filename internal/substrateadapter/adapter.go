@@ -26,6 +26,7 @@ type Server struct {
 	control                 ate.ControlClient
 	space, template, router string
 	mutations               sync.Mutex
+	creates                 createTracker
 	labelsMu                sync.RWMutex
 	extraLabelsByUID        map[string]map[string]string
 }
@@ -223,6 +224,12 @@ func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxReq
 	if err := validateSandboxID(request.GetSandboxId()); err != nil {
 		return nil, err
 	}
+	ctx, finish, err := s.creates.beginCreate(ctx, request.GetSandboxId())
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
+
 	s.mutations.Lock()
 	defer s.mutations.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -393,6 +400,12 @@ func (s *Server) StartSandbox(ctx context.Context, request *pb.StartSandboxReque
 
 // DeleteSandbox supplies the observed UID to avoid deleting a replacement.
 func (s *Server) DeleteSandbox(ctx context.Context, request *pb.DeleteSandboxRequest) (*pb.DeleteSandboxResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, status.FromContextError(err).Err()
+	}
+	finish := s.creates.beginDelete(request.GetSandboxId())
+	defer finish()
+
 	s.mutations.Lock()
 	defer s.mutations.Unlock()
 	actor, ref, err := s.lookup(ctx, request.GetSandboxId())
