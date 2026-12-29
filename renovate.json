@@ -35,20 +35,6 @@
   ],
   "packageRules": [
     {
-      "groupName": "Sandbox Service release",
-      "matchDepNames": [
-        "n8n-io/n8n-sandbox-service",
-        "ghcr.io/n8n-io/n8n-sandbox-service/n8n-sandbox-service",
-        "docker.io/n8nio/n8n-sandbox-service-sandbox"
-      ],
-      "separateMajorMinor": false
-    },
-    {
-      "groupName": "n8n and offline workflow SDK",
-      "matchDepNames": ["docker.io/n8nio/n8n", "@n8n/workflow-sdk"],
-      "separateMajorMinor": false
-    },
-    {
       "matchDepNames": ["@n8n/workflow-sdk"],
       "followTag": "stable"
     }
