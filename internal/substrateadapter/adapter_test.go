@@ -196,7 +196,7 @@ func TestInventoryUsesActorAtespaceAndName(t *testing.T) {
 		t.Fatal("creation did not use the configured template")
 	}
 
-	// The same name in another Atespace must not cause an ambiguous UUID.
+	// Only the configured Atespace belongs in this inventory.
 	fake.others = []*ate.Actor{{
 		Metadata:      &ate.ResourceMetadata{Atespace: "other", Name: fake.actor.Metadata.Name},
 		ActorTemplate: adapter.templateRef(),
@@ -365,21 +365,6 @@ func TestPublicActorNameLimit(t *testing.T) {
 	}
 }
 
-func TestAmbiguousActorNames(t *testing.T) {
-	adapter, fake, request := newTestWorkspace(t)
-	if _, err := adapter.CreateSandbox(t.Context(), request); err != nil {
-		t.Fatal(err)
-	}
-	name, err := actorName(request.SandboxId, "another", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fake.others = []*ate.Actor{{Metadata: &ate.ResourceMetadata{Name: name, Atespace: adapter.space}, ActorTemplate: adapter.templateRef()}}
-	if _, err := adapter.DeleteSandbox(t.Context(), &pb.DeleteSandboxRequest{SandboxId: request.SandboxId}); status.Code(err) != codes.FailedPrecondition || fake.actor == nil {
-		t.Fatalf("ambiguous delete: %v", err)
-	}
-}
-
 type pagedActorControl struct {
 	ate.ControlClient
 	pagesByToken map[string]*ate.ListActorsResponse
@@ -395,7 +380,7 @@ func (control *pagedActorControl) ListActors(_ context.Context, request *ate.Lis
 	return page, nil
 }
 
-func TestDuplicateUUIDAcrossInventoryPages(t *testing.T) {
+func TestRunnerInventoryAcrossPages(t *testing.T) {
 	adapter, fake, request := newTestWorkspace(t)
 	if _, err := adapter.CreateSandbox(t.Context(), request); err != nil {
 		t.Fatal(err)
@@ -414,10 +399,15 @@ func TestDuplicateUUIDAcrossInventoryPages(t *testing.T) {
 	}}
 	adapter.control = pages
 
-	// The runner filter must not hide a duplicate on another page.
-	list, err := adapter.ListSandboxes(t.Context(), &pb.ListSandboxesRequest{Labels: request.Labels})
-	if status.Code(err) != codes.FailedPrecondition || len(list.GetSandboxes()) != 0 || len(pages.pagesByToken) != 0 {
-		t.Fatalf("ambiguous inventory: list=%v, error=%v, unread pages=%d", list, err, len(pages.pagesByToken))
+	list, err := adapter.ListSandboxes(t.Context(), &pb.ListSandboxesRequest{
+		Labels: map[string]string{"runner_id": "another-runner"},
+	})
+	if err != nil || len(list.GetSandboxes()) != 1 {
+		t.Fatalf("expected one sandbox on the second page: %v, %v", list, err)
+	}
+	sandbox := list.Sandboxes[0]
+	if sandbox.SandboxId != request.SandboxId || sandbox.Labels["runner_id"] != "another-runner" {
+		t.Fatalf("unexpected sandbox identity: %v", sandbox)
 	}
 }
 

@@ -105,11 +105,8 @@ type workspace struct {
 	runner string
 }
 
-// Lifecycle calls supply only the UUID. List every page to detect ambiguous
-// matches before changing an Actor or reporting it for runner cleanup.
 func (s *Server) inventory(ctx context.Context) ([]workspace, error) {
 	var workspaces []workspace
-	seen := make(map[string]bool)
 	query := &ate.ListActorsRequest{Atespace: s.space, Options: &ate.ListOptions{PageSize: 100}}
 	for {
 		page, err := s.control.ListActors(ctx, query)
@@ -121,10 +118,6 @@ func (s *Server) inventory(ctx context.Context) ([]workspace, error) {
 			if !ok {
 				continue
 			}
-			if seen[id] {
-				return nil, status.Error(codes.FailedPrecondition, "multiple Actors share a sandbox UUID")
-			}
-			seen[id] = true
 			workspaces = append(workspaces, workspace{actor: actor, id: id, runner: runner})
 		}
 		query.Options.PageToken = page.GetNextPageToken()

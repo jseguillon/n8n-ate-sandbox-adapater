@@ -91,7 +91,7 @@ To delete a cluster and its data, use `kind delete cluster --name n8n-ate-helm`.
 
 ## Shared runners
 
-Use a dedicated Atespace for each adapter. Any authenticated runner can manage sandboxes by UUID. The adapter recognizes Actors by name within that Atespace, regardless of their template. Duplicate sandbox UUIDs block operations until the conflict is resolved.
+Use a dedicated Atespace for each adapter. Any authenticated runner can manage sandboxes by UUID. The adapter recognizes Actors by name within that Atespace, regardless of their template. Sandbox Service supplies the sandbox UUID.
 
 Actor names contain the egress prefix (`nr-` for offline or `web-` for public), the UUID without dashes and the creating runner's ID if supplied. The ID is visible in ATE and routing headers. A retry from another runner keeps the same Actor and runner label.
 
