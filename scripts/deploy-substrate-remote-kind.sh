@@ -102,10 +102,6 @@ helm upgrade --install substrate-remote-adapter charts/substrate-adapter \
 	--set-string ate.actorTemplate="$ACTOR_TEMPLATE" --set-string ate.apiEndpoint="$ATE_API_ENDPOINT" \
 	--set-string ate.tokenAudience="$ATE_TOKEN_AUDIENCE" --set-string ate.routerOrigin="$ROUTER_ORIGIN" \
 	--wait --timeout 3m
-if [[ $KIND_CLUSTER == n8n-ate-fork && ${1:-} == --prepared ]]; then
-	kubectl --context "$context" -n "$SERVICE_NS" patch deployment substrate-remote-adapter \
-		--type=strategic --patch-file docs/examples/kind/substrate/fork-test.yaml
-fi
 kubectl --context "$context" -n "$SERVICE_NS" rollout status deployment/substrate-remote-adapter --timeout=120s
 
 kubectl --context "$context" -n "$SERVICE_NS" apply -f "docs/examples/kind/n8n-sandbox-service/runner-service-account.yaml"

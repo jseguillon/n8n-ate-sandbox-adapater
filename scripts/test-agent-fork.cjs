@@ -15,25 +15,24 @@ runtime.instanceSettings = { instanceId: seed };
 runtime.sandboxSettingsService = { getProvider: () => 'n8n-sandbox' };
 runtime.acquireSandboxByIdentity = async (_project, _agent, _provider, _name, id, enabled) => ({id, enabled});
 const base = process.env.N8N_SANDBOX_SERVICE_URL + '/sandboxes';
-const owned = new Set();
+
 async function request(path, method = 'GET', body) {
  const response = await fetch(base + path, { method, headers: {
  'X-Api-Key': process.env.N8N_SANDBOX_SERVICE_API_KEY, 'Content-Type': 'application/json'
  }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(120000) });
  const text = await response.text();
- if (method === 'GET' || method === 'DELETE') return response.status;
+ if (method === 'GET') return response.status;
  if (!response.ok) throw Error(method + ' ' + response.status + ' ' + text.slice(0,350));
  return text;
 }
 async function test() {
  let previous;
- for (const [step, sandboxEgress] of [false,true,false,true].entries()) {
+ for (const [step, sandboxEgress] of [true,false,true,false].entries()) {
  const {id, enabled} = await runtime.acquireWorkspaceSandbox('probe', seed, 'a'.repeat(64), {sandboxEgress});
  assert.equal(enabled, sandboxEgress, String(apiTypes.resolveAgentSandboxEgressEnabled));
  const egress = enabled ? 'public' : 'none';
  const row = JSON.parse(await request('', 'POST', {id, egress}));
  assert.equal(row.id, id);
- owned.add(id);
  assert.equal(row.egress, egress);
  const probe = `const fs=require("fs"),p="/home/user/workspace/probe-${seed}";
  if ((fs.existsSync(p)?fs.readFileSync(p,"utf8"):"0")!=="${step}") throw Error("missing previous marker");
@@ -47,12 +46,33 @@ async function test() {
  if(previous){
  for(let i=0;i<35 && await request('/'+previous)===200;i++) await new Promise(resolve=>setTimeout(resolve,1000));
  assert.equal(await request('/'+previous),404);
- owned.delete(previous);
  console.log('PASS previous sandbox removed');
  }
  previous=id;
  }
 }
-test().catch(error=>{console.error(error.message);process.exitCode=1}).finally(async()=>{
- for(const id of owned) assert.ok([204,404].includes(await request('/'+id,'DELETE')));
-});
+// Keep all switches on one runner without restarting pods or losing their inventories.
+async function runForkTest() {
+ const runners = process.env.N8N_SANDBOX_SERVICE_URL + '/admin/runners';
+ const headers = {'X-Api-Key': process.env.N8N_SANDBOX_SERVICE_API_KEY};
+ const response = await fetch(runners, {headers});
+ assert.equal(response.status, 200);
+ const {runners: ready} = await response.json();
+ assert.ok(ready.length > 0 && ready.every(runner => runner.healthy && !runner.cordoned));
+ const cordons = [];
+ try {
+  for (const runner of ready.slice(1)) {
+   const url = runners + '/' + encodeURIComponent(runner.id) + '/cordon';
+   const result = await fetch(url, {method: 'PUT', headers});
+   assert.ok(result.ok, 'Cannot cordon runner ' + runner.id);
+   cordons.push(url);
+  }
+  await test();
+ } finally {
+  for (const url of cordons) {
+   const result = await fetch(url, {method: 'DELETE', headers});
+   assert.ok(result.ok, 'Cannot restore runner admission');
+  }
+ }
+}
+runForkTest().catch(error => { console.error(error.message); process.exitCode = 1; });

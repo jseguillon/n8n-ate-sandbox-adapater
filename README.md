@@ -154,9 +154,9 @@ On other installations, enforce equivalent exclusions for resolved addresses and
 
 ### Experimental n8n Agents workspace forks
 
-On a dedicated, single-tenant n8n 3.5.4 installation, run `bash scripts/e2e-substrate-remote-kind.sh --local --fork` on a fresh `n8n-ate-fork` cluster. The test uses the Kind registry on port 5001 and forwards the API to port 18082. It leaves the cluster running. Use only disposable data.
+The standard Kind test runs three egress switches on a fresh n8n Agent workspace. It temporarily directs new sandboxes to one runner and applies the [adapter test patch](docs/examples/kind/substrate/fork-test.yaml). It restores runner admission and the adapter configuration after the test. The final workspace is offline and suspends naturally.
 
-The [test patch](docs/examples/kind/substrate/fork-test.yaml) sets `SUBSTRATE_ADAPTER_AGENT_FORKS=true` and supplies `N8N_SANDBOX_SERVICE_URL` and `N8N_SANDBOX_SERVICE_API_KEY` for cleanup. Keep this option off on shared runners. Only trusted n8n may create sandboxes. A caller who can choose UUIDs can request a related workspace, and the runner does not send tenant or principal identity. Use one adapter, one runner, a dedicated Atespace and one tenant. Reserve private tag names matching `fork-<40 lowercase hex digits>` for this adapter.
+The patch sets `SUBSTRATE_ADAPTER_AGENT_FORKS=true` and supplies `N8N_SANDBOX_SERVICE_URL` and `N8N_SANDBOX_SERVICE_API_KEY` for cleanup. Keep this option off on shared runners. Only trusted n8n may create sandboxes. A caller who can choose UUIDs can request a related workspace, and the runner does not send tenant or principal identity. Use one adapter, one runner, a dedicated Atespace and one tenant. Reserve private tag names matching `fork-<40 lowercase hex digits>` for this adapter.
 
 1. When n8n requests a new workspace, the adapter looks for the other mode's UUID on that runner. n8n uses the base UUID for public and UUIDv5 of that UUID with the name `egress:none` for offline.
 2. The adapter suspends the source synchronously, creates an Atespace-only tag and seeds the new Actor from it. ROOTFS transfers files, including sensitive data. Granting Internet access makes those files accessible to network-enabled code.
