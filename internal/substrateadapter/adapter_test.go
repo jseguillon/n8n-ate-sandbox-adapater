@@ -230,12 +230,9 @@ func TestSharedRunners(t *testing.T) {
 	if first.Metadata.Name != "off-"+strings.ReplaceAll(id, "-", "")+"-runner-0" {
 		t.Fatal("unexpected Actor name")
 	}
-	request.Labels = map[string]string{"runner_id": "runner-1"}
-	if _, err := adapter.CreateSandbox(ctx, request); err != nil || fake.creates != 1 {
-		t.Fatalf("cross-runner retry: %v", err)
-	}
 	fake.others = []*ate.Actor{first}
 	fake.actor = nil
+	request.Labels = map[string]string{"runner_id": "runner-1"}
 	request.SandboxId = "1d28980f-490a-400a-a124-b51bd964dc14"
 	if _, err := adapter.CreateSandbox(ctx, request); err != nil {
 		t.Fatal(err)
@@ -268,6 +265,9 @@ func TestSharedRunners(t *testing.T) {
 		if err != nil || len(list.GetSandboxes()) != 1 || list.Sandboxes[0].SandboxId != expected || list.Sandboxes[0].Labels["runner_id"] != runner {
 			t.Fatalf("inventory after restart for %s: %v %v", runner, list, err)
 		}
+	}
+	if _, err := adapter.CreateSandbox(ctx, request); err != nil || fake.creates != 2 {
+		t.Fatalf("repeat create at capacity: creates=%d, error=%v", fake.creates, err)
 	}
 	request.SandboxId = "54a1f95a-411a-45b0-a470-f303eb64b85b"
 	if _, err := adapter.CreateSandbox(ctx, request); status.Code(err) != codes.ResourceExhausted {
