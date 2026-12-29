@@ -186,10 +186,6 @@ func (s *Server) validateRequest(request *pb.CreateSandboxRequest, template *ate
 		return err
 	}
 	configured := template.GetContainers()[0]
-	image := request.GetImage()
-	if image.GetReference() == "" || !strings.HasPrefix(image.GetDigest(), "sha256:") || configured.GetImage() != image.GetReference()+"@"+image.GetDigest() {
-		return status.Error(codes.InvalidArgument, "sandbox image differs from the pinned template digest")
-	}
 	usedEnv := make(map[string]string)
 	for _, item := range configured.GetEnv() {
 		usedEnv[item.GetName()] = item.GetValue()

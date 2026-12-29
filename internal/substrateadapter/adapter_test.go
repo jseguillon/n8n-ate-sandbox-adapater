@@ -120,6 +120,19 @@ func newTestWorkspace(t *testing.T) (*Server, *memoryControl, *pb.CreateSandboxR
 	return adapter, fake, request
 }
 
+func TestWorkspaceImageComesFromTemplate(t *testing.T) {
+	adapter, control, request := newTestWorkspace(t)
+	customImage := "registry.example/custom-workspace@sha256:" + strings.Repeat("a", 64)
+	control.template.Containers[0].Image = customImage
+
+	if _, err := adapter.CreateSandbox(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+	if control.actor.GetActorTemplate().GetName() != adapter.template || control.template.Containers[0].Image != customImage {
+		t.Fatal("expected the operator's template and workspace image")
+	}
+}
+
 func TestOperatorManagedLimits(t *testing.T) {
 	for _, mode := range []pb.Egress{pb.Egress_EGRESS_NONE, pb.Egress_EGRESS_PUBLIC} {
 		t.Run(mode.String(), func(t *testing.T) {
@@ -297,6 +310,10 @@ func TestSharedRunners(t *testing.T) {
 	restarted, err := New(fake, adapter.space, adapter.template, adapter.router)
 	if err != nil {
 		t.Fatal(err)
+	}
+	byProject := &pb.ListSandboxesRequest{Labels: map[string]string{"project": "alpha"}}
+	if list, err := restarted.ListSandboxes(ctx, byProject); err != nil || len(list.GetSandboxes()) != 0 {
+		t.Fatalf("unexpected match for a process-local label after restart: %v, %v", list, err)
 	}
 	for runner, expected := range map[string]string{"runner-0": id, "runner-1": request.SandboxId} {
 		list, err := restarted.ListSandboxes(ctx, &pb.ListSandboxesRequest{Labels: map[string]string{"runner_id": runner}})

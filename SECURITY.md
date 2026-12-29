@@ -15,3 +15,9 @@ The [Kind installer](scripts/configure-egress.py) uses the [example ranges](docs
 ## Set resource limits
 
 Set CPU and memory in the [ActorTemplate](docs/examples/kind/substrate/actor-template.yaml). The adapter cannot enforce a process count per Actor. If workloads require distinct resource limits or network exclusions, isolate them in deployments with suitable controls. See [request limitations](README.md#limitations).
+
+## Verify the workspace runtime
+
+Pin a trusted workspace image by digest in the ActorTemplate and restrict who can edit it. The runner setting cannot prevent a different image from running.
+
+The adapter checks the template's daemon command, health probe and capability settings. Operators must verify the effective UID and GID (1000), `no-new-privileges`, and write access to `/home/user`, `/work`, `/tmp` and `/dev/shm` inside the workspace. The daemon relies on network isolation. Restrict router access to the runner identity and prevent direct access from other workloads.

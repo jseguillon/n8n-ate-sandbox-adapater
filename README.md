@@ -33,7 +33,7 @@ docker pull "$ADAPTER_IMAGE"
 ```
 
 1. Configure [destination filtering](#workspace-network-access) before connecting the runner. Provision an ATE [WorkerPool](docs/examples/kind/substrate/worker-pool.yaml) and Atespace. Configure the [access policy](docs/examples/kind/substrate/access-policy.yaml) for the adapter ServiceAccount.
-2. Create the [ActorTemplate](docs/examples/kind/substrate/actor-template.yaml) with the worker selector and the same workspace image digest used by the runner. Wait for its golden tag.
+2. Create the [ActorTemplate](docs/examples/kind/substrate/actor-template.yaml) with the worker selector and your chosen workspace image pinned by digest. Wait for its golden tag.
 3. Configure the [adapter](charts/substrate-adapter/README.md) and [runner values](docs/examples/kind/n8n-sandbox-service/values.yaml) with the identities, Secrets and resource limits described below. Set the adapter image to the published revision. The examples use shell variable substitution.
 4. Connect the runner to your Sandbox Service API. The [Kind values](docs/examples/kind/n8n-sandbox-service/values.yaml) show the auth Secret keys and cert-manager Issuer expected by the official chart. They disable API persistence for testing.
 
@@ -94,7 +94,7 @@ To delete a cluster and its data, use `kind delete cluster --name n8n-ate-helm`.
 Use a dedicated Atespace for each adapter. Several n8n runners can share the adapter. Each runner keeps its own in-memory inventory.
 
 - **Create.** Sandbox Service supplies the sandbox UUID. The adapter names the Actor using the egress prefix (`off-` or `web-`), the UUID without dashes and the creating runner's `runner_id` if supplied. The name is visible in ATE and routing headers.
-- **List.** Each runner requests its own sandboxes for capacity reporting and startup cleanup. The adapter filters by `runner_id` only when requested. It recovers this label from the Actor name after an adapter restart. Other labels live only in adapter memory.
+- **List.** Each runner requests its own sandboxes for capacity reporting and startup cleanup. The adapter matches every requested label. An empty filter lists all recognized workspaces in the Atespace.
 - **Get, start, stop and delete.** For authenticated calls, the adapter looks up the sandbox by UUID in its Atespace. It does not check the calling runner's ID or the Actor's template.
 - **Execute commands.** The runner sends commands directly to the ATE router using the `ate-target-actor` header supplied by the adapter.
 
@@ -103,6 +103,16 @@ For example, if runner 0 creates a sandbox and runner 1 has no local record of i
 The shared adapter cannot find Actors whose names contain a runner-specific hash. Keep these Actors in a separate Atespace and leave their adapter running until Sandbox Service has deleted all corresponding sandboxes. Suspended sandboxes still need that adapter to resume.
 
 ## Limitations
+
+### Workspace image and environment
+
+The operator selects the workspace image in the [ActorTemplate](docs/examples/kind/substrate/actor-template.yaml). The n8n runner still requires `SANDBOX_RUNNER_REMOTE_SANDBOX_IMAGE` in `name@sha256:<digest>` form. The adapter ignores the image reference and digest in `CreateSandbox`. Changing the runner setting alone has no effect on the image ATE starts.
+
+The [n8n contract](https://github.com/n8n-io/n8n-sandbox-service/blob/service/v1.20.0/proto/remoteruntime/v1/remoteruntime.proto) requires the requested digest. Operators who need that guarantee must pin the same image on both sides. Kind uses the [derived workspace image](Dockerfile.workspace) for both.
+
+A custom image must provide a compatible sandbox daemon. Every requested `env` entry must already have the same value in the template. The adapter rejects other entries with `InvalidArgument`.
+
+### Resources and network access
 
 A successful `CreateSandbox` call does not confirm that the deployment enforces every requested limit.
 
@@ -113,6 +123,12 @@ A successful `CreateSandbox` call does not confirm that the deployment enforces 
 | `blocked_cidrs` | The operator configures a shared [Envoy destination filter](SECURITY.md). The adapter ignores the requested list. |
 | `disk_bytes` | The adapter rejects nonzero disk limits. |
 
+### Inventory labels
+
+Labels are key-value pairs used by `ListSandboxes`. The n8n 1.20.0 remote runner sends only `runner_id` for inventory and cleanup. The adapter recovers it from the Actor name. Extra labels such as `project=alpha` live only in the replica that created the Actor. After a restart or on another replica, a filter on that label misses the sandbox even though its UUID still works.
+
+The runner deletes its own sandboxes at shutdown and startup. Give each runner a stable, unique ID. Two runners with the same ID can delete each other's workspaces.
+
 **Runner IDs are limited to 26 characters.** The Sandbox Service chart uses the full pod name, including the StatefulSet ordinal. For example, `sandbox-sysbox-runner-0` uses 23 characters. Allow room for the highest ordinal you plan to run.
 
 ATE limits Actor names to 63 characters. The four-character prefix, 32 hexadecimal UUID digits and one separator use 37 characters. The adapter applies the remaining 26-character limit to both public and offline workspaces.
@@ -121,7 +137,7 @@ Runner IDs (`runner_id`) must contain only lowercase ASCII letters, digits and h
 
 ## Deployment contract
 
-See the [runner values](docs/examples/kind/n8n-sandbox-service/values.yaml) and [adapter chart](charts/substrate-adapter/README.md). Give the adapter ServiceAccount editor access only in its own Atespace. Mount the ATE API trust bundle and projected token, a gRPC server certificate and the shared adapter token. Allow only the runner identity at router ingress. Match the runner image digest to the ActorTemplate. The generated Go bindings in internal/pb come from the pinned service protocol.
+See the [runner values](docs/examples/kind/n8n-sandbox-service/values.yaml) and [adapter chart](charts/substrate-adapter/README.md). Give the adapter ServiceAccount editor access only in its own Atespace. Mount the ATE API trust bundle and projected token, a gRPC server certificate and the shared adapter token. Allow only the runner identity at router ingress. The generated Go bindings in internal/pb come from the pinned service protocol.
 
 ## Idle suspension
 
@@ -163,7 +179,13 @@ Stock n8n 3.5.4 Assistant requests `public` even for local commands. Existing of
 
 ## Compatibility
 
-The router uses port 80 and the ActorTemplate adds `NET_BIND_SERVICE`. Suspending a running Actor waits for its ROOTFS snapshot to reach durable storage. Resume preserves files only. Code sandboxes and shared volumes are unsupported. The Kind example gives n8n an administrative API credential over internal HTTP. Review credential scope, network access and storage before sharing a deployment.
+The adapter supports workspace sandboxes without volume mounts. It does not implement `PutVolume` or code sandboxes. See the [n8n adapter guide](https://github.com/n8n-io/n8n-sandbox-service/blob/service/v1.20.0/docs/remote-runtime-adapter-guide.md) for the contract.
+
+- **Daemon.** The template starts `sandbox-daemon` on port 80 with `NET_BIND_SERVICE`. This differs from the stock image command on port 8081 and the capability-free profile. Review the [isolation requirements](SECURITY.md).
+- **Resume.** A stop waits for a durable ROOTFS snapshot. `StartSandbox` always reports `FILES`, even for a running sandbox that never stopped, where n8n expects `MEMORY`. Do not rely on process recovery.
+- **Concurrency.** One lock per adapter process serializes creates, starts, stops and deletes across all workspaces. Separate replicas do not share that lock. A create uses the caller's deadline. A delete waits for a local create to finish instead of cancelling it.
+
+The Kind example gives n8n an administrative API credential over internal HTTP. Review credential scope, network access and storage before sharing a deployment.
 
 ## GitHub Actions
 
