@@ -38,8 +38,8 @@ async function test() {
  if ((fs.existsSync(p)?fs.readFileSync(p,"utf8"):"0")!=="${step}") throw Error("missing previous marker");
  fs.writeFileSync(p,"${step+1}");
  async function check(host){try{return (await fetch(host,{signal:AbortSignal.timeout(6500)})).status}catch(e){return e.cause?.code||e.name}}
- (async()=>{const allowed=await check("https://registry.npmjs.org/-/ping");const other=await check("https://example.com");
- console.log("network",allowed,other); if((allowed===200)!==${enabled} || other===200)process.exitCode=1;})();`;
+ (async()=>{const result=await check("https://registry.npmjs.org/-/ping");
+ console.log("network",result); if(${enabled} ? result!==200 : typeof result==="number")process.exitCode=1;})();`;
  const log = await request('/'+id+'/executions','POST',{command:"node -e '"+probe+"'",timeout_ms:20000});
  console.log(step,egress,id,log.slice(-600));
  assert.match(log,/"type":"exit".*"exit_code":0/);

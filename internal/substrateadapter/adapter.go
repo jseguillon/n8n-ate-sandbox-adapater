@@ -23,8 +23,7 @@ var label = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // Server is a shared adapter backed by a dedicated ActorTemplate.
 type Server struct {
-	publicHosts []string
-	forks       *forkAPI
+	forks *forkAPI
 	pb.UnimplementedRemoteRuntimeServer
 	control                 ate.ControlClient
 	space, template, router string
@@ -43,8 +42,7 @@ func New(control ate.ControlClient, space, template, router string, capacity int
 		return nil, fmt.Errorf("invalid Atespace, template, router origin or capacity")
 	}
 	return &Server{
-		publicHosts: []string{"*"},
-		control:     control, space: space, template: template,
+		control: control, space: space, template: template,
 		router: strings.TrimSuffix(router, "/"), capacity: capacity,
 		extraLabelsByUID: make(map[string]map[string]string),
 	}, nil
@@ -310,7 +308,7 @@ func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxReq
 	}
 	err = s.checkPolicy(ctx, ref)
 	if status.Code(err) == codes.NotFound {
-		_, err = s.control.CreateActorEgressPolicy(ctx, &ate.CreateActorEgressPolicyRequest{Actor: ref, EgressPolicy: &ate.EgressPolicy{Metadata: &ate.ResourceMetadata{Atespace: s.space, Name: "default"}, Rules: s.actorRules(ref)}})
+		_, err = s.control.CreateActorEgressPolicy(ctx, &ate.CreateActorEgressPolicyRequest{Actor: ref, EgressPolicy: &ate.EgressPolicy{Metadata: &ate.ResourceMetadata{Atespace: s.space, Name: "default"}, Rules: actorRules(ref)}})
 		if err == nil {
 			err = s.checkPolicy(ctx, ref)
 		}

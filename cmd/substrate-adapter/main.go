@@ -86,11 +86,6 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if hosts, ok := os.LookupEnv("SUBSTRATE_ADAPTER_PUBLIC_HOSTS"); ok {
-		if err := adapter.SetPublicHosts(hosts); err != nil {
-			return err
-		}
-	}
 	if os.Getenv("SUBSTRATE_ADAPTER_AGENT_FORKS") == "true" {
 		if err := adapter.EnableAgentForks(os.Getenv("N8N_SANDBOX_SERVICE_URL"), os.Getenv("N8N_SANDBOX_SERVICE_API_KEY")); err != nil {
 			return err

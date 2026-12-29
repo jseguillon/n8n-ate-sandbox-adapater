@@ -4,8 +4,6 @@ package substrateadapter
 import (
 	"context"
 	_ "embed"
-	"fmt"
-	"net"
 	"slices"
 	"strings"
 
@@ -43,13 +41,13 @@ func validateEgress(request *pb.CreateSandboxRequest) error {
 	return nil
 }
 
-func (s *Server) actorRules(ref *ate.ObjectRef) []*ate.EgressRule {
+func actorRules(ref *ate.ObjectRef) []*ate.EgressRule {
 	if !strings.HasPrefix(ref.GetName(), webPrefix) {
 		return nil
 	}
 	return []*ate.EgressRule{
-		{Http: &ate.HttpRule{Hostnames: slices.Clone(s.publicHosts), Ports: &ate.Ports{Numbers: []int32{80}}}},
-		{TlsPassthrough: &ate.TlsPassthroughRule{Hostnames: slices.Clone(s.publicHosts), Ports: &ate.Ports{Numbers: []int32{443}}}},
+		{Http: &ate.HttpRule{Hostnames: []string{"*"}, Ports: &ate.Ports{Numbers: []int32{80}}}},
+		{TlsPassthrough: &ate.TlsPassthroughRule{Hostnames: []string{"*"}, Ports: &ate.Ports{Numbers: []int32{443}}}},
 	}
 }
 
@@ -58,7 +56,7 @@ func (s *Server) checkPolicy(ctx context.Context, ref *ate.ObjectRef) error {
 	if err != nil {
 		return err
 	}
-	rules := s.actorRules(ref)
+	rules := actorRules(ref)
 	actual := policy.GetRules()
 	equal := func(first, second *ate.EgressRule) bool { return proto.Equal(first, second) }
 	if slices.EqualFunc(actual, rules, equal) {
@@ -70,31 +68,4 @@ func (s *Server) checkPolicy(ctx context.Context, ref *ate.ObjectRef) error {
 		return nil
 	}
 	return status.Error(codes.FailedPrecondition, "Actor egress policy differs from workspace mode")
-}
-
-// SetPublicHosts configures HTTP and TLS destinations before serving.
-func (s *Server) SetPublicHosts(raw string) error {
-	hosts := strings.Split(raw, ",")
-	if len(hosts) > 256 {
-		return fmt.Errorf("too many public hostnames")
-	}
-	for i, h := range hosts {
-		h = strings.ToLower(strings.TrimSpace(h))
-		hosts[i] = h
-		if h == "*" {
-			continue
-		}
-		name := strings.TrimPrefix(h, "*.")
-		if len(name) > 253 || net.ParseIP(name) != nil {
-			return fmt.Errorf("invalid public hostname %q", h)
-		}
-		for part := range strings.SplitSeq(name, ".") {
-			if !label.MatchString(part) {
-				return fmt.Errorf("invalid public hostname %q", h)
-			}
-		}
-	}
-	slices.Sort(hosts)
-	s.publicHosts = slices.Compact(hosts)
-	return nil
 }

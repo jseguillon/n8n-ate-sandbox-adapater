@@ -43,21 +43,13 @@ func TestForkGuards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{"", "*,", "bad*host", "https://example.com", "127.0.0.1"} {
-		if s.SetPublicHosts(bad) == nil {
-			t.Fatalf("accepted %q", bad)
-		}
-	}
-	if err = s.SetPublicHosts("registry.npmjs.org, *.example.org"); err != nil {
-		t.Fatal(err)
-	}
 	pub := "f543f2e0-54ba-5a70-b0da-28203adbcc9d"
 	off := offlineID(pub)
 	offlineName, _ := actorName(off, "runner", false)
 	publicName, _ := actorName(pub, "runner", true)
 	a := &ate.ObjectRef{Atespace: s.space, Name: offlineName}
 	b := &ate.ObjectRef{Atespace: s.space, Name: publicName}
-	if len(s.actorRules(a)) != 0 || len(s.actorRules(b)[0].GetHttp().GetHostnames()) != 2 {
+	if len(actorRules(a)) != 0 || len(actorRules(b)) != 2 {
 		t.Fatal("incorrect egress")
 	}
 	list := []workspace{
@@ -103,7 +95,7 @@ func TestForkGuards(t *testing.T) {
 	if s.retire(ctx, a, b) == nil || deletes != 0 {
 		t.Fatal("removed without policy")
 	}
-	f.policy = &ate.EgressPolicy{Rules: s.actorRules(b)}
+	f.policy = &ate.EgressPolicy{Rules: actorRules(b)}
 	if err = s.retire(ctx, a, b); err != nil || deletes != 1 {
 		t.Fatalf("cleanup: %v, deletes %d", err, deletes)
 	}
