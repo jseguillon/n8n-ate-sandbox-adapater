@@ -371,6 +371,15 @@ echo 'PASS: isolated workspace routing, streamed exec, suspend/resume with the s
 echo '::endgroup::'
 
 echo '::group::Verify n8n Agent files across egress changes'
+# The single CI worker needs room for the fork. Let the idle sweeper free it.
+workspaces_stopped() {
+	local id
+	for id in "$left" "$right" "$third"; do
+		api "$api_url/sandboxes/$id" | jq -e '.status == "stopped"' >/dev/null || return 1
+	done
+}
+wait_for 'idle suspension of all three routing workspaces' 180 workspaces_stopped
+
 # The fork source and destination must be on the same runner.
 (
 	adapter_revision=$(kubectl --context "$context" -n "$SERVICE_NS" get deployment substrate-remote-adapter -o json | jq -er '.metadata.annotations["deployment.kubernetes.io/revision"]')
