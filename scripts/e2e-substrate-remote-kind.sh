@@ -13,7 +13,7 @@ if [[ ${1:-} == --local ]]; then
 	shift
 fi
 if (($#)); then
-	echo "Usage: deploy-kind.sh" >&2
+	echo "Usage: e2e-substrate-remote-kind.sh [--local]" >&2
 	exit 2
 fi
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -291,6 +291,7 @@ if ((runner_count > 1)); then
 		api "$api_url/admin/runners" | jq -e --argjson since "$restarted_at" '[.runners[] | select(.healthy and .last_seen > $since and .capacity_used == 1)] | length == 2' >/dev/null
 	}
 	wait_for 'both runners report their sandbox after adapter restart' 90 inventory_recovered
+	kubectl --context "$context" -n "$SERVICE_NS" rollout status statefulset/sandbox-sysbox-runner --timeout=120s
 	echo 'PASS: both runners report one sandbox after adapter restart' | tee -a "$artifacts/steps.txt"
 fi
 [[ $left != "$right" ]] || {
@@ -367,4 +368,31 @@ jq -e --arg uid "$left_uid" '.metadata.uid == $uid and .status.state == "ACTOR_S
 check_file read-right-after-resume "$right" "$right_marker"
 
 echo 'PASS: isolated workspace routing, streamed exec, suspend/resume with the same Actor and file.'
+echo '::endgroup::'
+
+echo '::group::Verify n8n Agent files across egress changes'
+# The single CI worker needs room for the fork. Let the idle sweeper free it.
+workspaces_stopped() {
+	local id
+	for id in "$left" "$right" "$third"; do
+		api "$api_url/sandboxes/$id" | jq -e '.status == "stopped"' >/dev/null || return 1
+	done
+}
+wait_for 'idle suspension of all three routing workspaces' 180 workspaces_stopped
+
+# The fork source and destination must be on the same runner.
+(
+	adapter_revision=$(kubectl --context "$context" -n "$SERVICE_NS" get deployment substrate-remote-adapter -o json | jq -er '.metadata.annotations["deployment.kubernetes.io/revision"]')
+	kubectl --context "$context" -n "$SERVICE_NS" patch deployment substrate-remote-adapter \
+		--type=strategic --patch-file docs/examples/kind/substrate/adapter-fork-patch.yaml
+	trap '
+		kubectl --context "$context" -n "$SERVICE_NS" rollout undo deployment/substrate-remote-adapter --to-revision="$adapter_revision"
+		kubectl --context "$context" -n "$SERVICE_NS" rollout status deployment/substrate-remote-adapter --timeout=120s
+	' EXIT
+	kubectl --context "$context" -n "$SERVICE_NS" rollout status deployment/substrate-remote-adapter --timeout=120s
+	kubectl --context "$context" -n "$SERVICE_NS" rollout status statefulset/sandbox-sysbox-runner --timeout=120s
+	wait_for 'runner registration before workspace forks' 100 runner_ready
+	kubectl --context "$context" -n "$SERVICE_NS" exec -i deployment/n8n-main -- node <scripts/test-agent-fork.cjs
+)
+echo 'PASS: three egress switches preserve files and enforce network policy' | tee -a "$artifacts/steps.txt"
 echo '::endgroup::'

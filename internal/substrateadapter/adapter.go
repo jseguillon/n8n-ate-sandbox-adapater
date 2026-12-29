@@ -23,6 +23,7 @@ var label = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // Server is a shared adapter backed by a dedicated ActorTemplate.
 type Server struct {
+	forks *forkAPI
 	pb.UnimplementedRemoteRuntimeServer
 	control                 ate.ControlClient
 	space, template, router string
@@ -85,7 +86,10 @@ func (s *Server) actorIdentity(actor *ate.Actor) (id, runner string, ok bool) {
 	if meta.GetAtespace() != s.space {
 		return "", "", false
 	}
-	name := meta.GetName()
+	return parseActorName(meta.GetName())
+}
+
+func parseActorName(name string) (id, runner string, ok bool) {
 	// Normalize only for parsing. Routing uses the actual Actor name.
 	if suffix, ok := strings.CutPrefix(name, "nr-"); ok {
 		name = offlinePrefix + suffix
@@ -270,8 +274,17 @@ func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxReq
 		if err != nil {
 			return nil, err
 		}
+		var tag *ate.ObjectRef
+		if s.forks != nil {
+			if src := s.peer(ref, workspaces); src != nil {
+				tag, err = s.checkpoint(ctx, src)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
 		actor, err = s.control.CreateActor(ctx, &ate.CreateActorRequest{Actor: &ate.Actor{
-			Metadata: &ate.ResourceMetadata{Atespace: s.space, Name: ref.GetName()}, ActorTemplate: s.templateRef(),
+			Metadata: &ate.ResourceMetadata{Atespace: s.space, Name: ref.GetName()}, ActorTemplate: s.templateRef(), SourceTag: tag,
 		}})
 		if err == nil {
 			uid := actor.GetMetadata().GetUid()

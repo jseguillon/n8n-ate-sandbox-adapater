@@ -152,6 +152,20 @@ Stock n8n 3.5.4 Assistant requests `public` even for local commands. Existing of
 
 On other installations, enforce equivalent exclusions for resolved addresses and IP literals, disable IPv6 egress and verify the restrictions after ATE upgrades. The adapter rejects unknown requested ranges but cannot inspect the live network configuration. Do not deploy with an unrestricted default gateway.
 
+### Experimental n8n Agents workspace forks
+
+The standard Kind test runs three egress switches on a fresh n8n Agent workspace. It temporarily directs new sandboxes to one runner and applies the [adapter test patch](docs/examples/kind/substrate/adapter-fork-patch.yaml). It restores runner admission and the adapter configuration after the test. The final workspace is offline and suspends naturally.
+
+The patch only changes the adapter environment. It sets `SUBSTRATE_ADAPTER_AGENT_FORKS=true` and supplies `N8N_SANDBOX_SERVICE_URL` and `N8N_SANDBOX_SERVICE_API_KEY` for cleanup. Keep this option off on shared runners. Only trusted n8n may create sandboxes. A caller who can choose UUIDs can request a related workspace, and the runner does not send tenant or principal identity. Use one adapter, one runner, a dedicated Atespace and one tenant. Reserve private tag names matching `fork-<40 lowercase hex digits>` for this adapter.
+
+1. When n8n requests a new workspace, the adapter looks for the other mode's UUID on that runner. n8n uses the base UUID for public and UUIDv5 of that UUID with the name `egress:none` for offline.
+2. The adapter suspends the source synchronously, creates an Atespace-only tag and seeds the new Actor from it. ROOTFS transfers files, including sensitive data. Granting Internet access makes those files accessible to network-enabled code.
+3. The adapter installs and reads back the new policy before resume. Once the API has registered the destination, the adapter checks the tenant, mode, source snapshot and destination policy and deletes the old sandbox through Sandbox Service. Cleanup retries every two seconds. Unused private fork tags are collected every 30 seconds after the source disappears and no Actor references the tag.
+
+Allow one spare slot. Finish commands and wait for deletion before switching back. Concurrent switches and writes are unsupported. A failed fork can leave the source suspended. Two pre-existing independent workspaces are left separate because the API can return the existing destination without calling the adapter. A same-ID mode change remains invalid.
+
+The [Node test](scripts/test-agent-fork.cjs) uses the installed n8n agent resolver and workspace ID code with a temporary identity, then calls Sandbox Service directly from the pod. It checks three switches, marker continuity, HTTPS access in each network mode and removal of the previous ID. It does not exercise browser controls or persist an agent in the n8n database.
+
 ## Compatibility
 
 The router uses port 80 and the ActorTemplate adds `NET_BIND_SERVICE`. Suspending a running Actor waits for its ROOTFS snapshot to reach durable storage. Resume preserves files only. Code sandboxes and shared volumes are unsupported. The Kind example gives n8n an administrative API credential over internal HTTP. Review credential scope, network access and storage before sharing a deployment.
