@@ -24,6 +24,7 @@ type memoryControl struct {
 
 	createErr error
 	resumeErr error
+	loseReply string
 }
 
 func (m *memoryControl) GetActorTemplate(context.Context, *ate.GetActorTemplateRequest, ...grpc.CallOption) (*ate.ActorTemplate, error) {
@@ -37,6 +38,9 @@ func (m *memoryControl) CreateActor(_ context.Context, request *ate.CreateActorR
 	m.actor = request.GetActor()
 	m.actor.Metadata.Uid = "uid-" + m.actor.Metadata.Name
 	m.actor.Status = &ate.ActorStatus{}
+	if m.loseReply == "CreateActor" {
+		return nil, status.Error(codes.Unavailable, "lost CreateActor reply")
+	}
 	return m.actor, nil
 }
 func (m *memoryControl) GetActorEgressPolicy(context.Context, *ate.GetActorEgressPolicyRequest, ...grpc.CallOption) (*ate.EgressPolicy, error) {
@@ -47,6 +51,9 @@ func (m *memoryControl) GetActorEgressPolicy(context.Context, *ate.GetActorEgres
 }
 func (m *memoryControl) CreateActorEgressPolicy(_ context.Context, request *ate.CreateActorEgressPolicyRequest, _ ...grpc.CallOption) (*ate.EgressPolicy, error) {
 	m.policy = request.GetEgressPolicy()
+	if m.loseReply == "CreateActorEgressPolicy" {
+		return nil, status.Error(codes.Unavailable, "lost CreateActorEgressPolicy reply")
+	}
 	return m.policy, nil
 }
 func (m *memoryControl) ResumeActor(context.Context, *ate.ResumeActorRequest, ...grpc.CallOption) (*ate.ResumeActorResponse, error) {
@@ -57,6 +64,9 @@ func (m *memoryControl) ResumeActor(context.Context, *ate.ResumeActorRequest, ..
 		return nil, m.resumeErr
 	}
 	m.actor.Status.State = ate.ActorState_ACTOR_STATE_RUNNING
+	if m.loseReply == "ResumeActor" {
+		return nil, status.Error(codes.Unavailable, "lost ResumeActor reply")
+	}
 	return &ate.ResumeActorResponse{}, nil
 }
 func (m *memoryControl) SuspendActor(_ context.Context, request *ate.SuspendActorRequest, _ ...grpc.CallOption) (*ate.SuspendActorResponse, error) {
@@ -80,6 +90,9 @@ func (m *memoryControl) DeleteActor(_ context.Context, request *ate.DeleteActorR
 	}
 	before := m.actor
 	m.actor = nil
+	if m.loseReply == "DeleteActor" {
+		return nil, status.Error(codes.Unavailable, "lost DeleteActor reply")
+	}
 	return before, nil
 }
 

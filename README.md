@@ -120,7 +120,9 @@ The Sandbox Service API chooses when to suspend an idle general workspace. The K
 
 The runner forwards StopSandbox. The adapter immediately requests synchronous suspension from ATE and waits for durable storage. Configure the idle window on the Sandbox Service API. The adapter chart has no idle timeout.
 
-The adapter retries a matching ATE suspension or resume when the runner repeats an interrupted request. An opposite transition returns `Unavailable`. During a transition, `GetSandbox` and any `ListSandboxes` request that includes the Actor return `Unavailable`. The inventory remains available to runners whose filters exclude the Actor.
+When the runner repeats a create request, the adapter looks up the Actor by sandbox UUID, checks its network policy and starts it if needed. If ATE reports a lease conflict during suspension or resume, including the first start, the adapter returns `Unavailable` so the runner can retry.
+
+A repeated stop or start can finish a matching ATE transition. An opposite transition returns `Unavailable`. During a transition, `GetSandbox` and any `ListSandboxes` request that includes the Actor return `Unavailable`. The inventory remains available to runners whose filters exclude the Actor.
 
 ## Workspace capacity
 

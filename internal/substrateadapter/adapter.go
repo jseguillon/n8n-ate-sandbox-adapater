@@ -292,7 +292,7 @@ func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxReq
 	}
 	if actor.GetStatus().GetState() != ate.ActorState_ACTOR_STATE_RUNNING {
 		if _, err = s.control.ResumeActor(ctx, &ate.ResumeActorRequest{Actor: ref}); err != nil {
-			return nil, err
+			return nil, transitionError(err)
 		}
 	}
 	return &pb.CreateSandboxResponse{DaemonEndpoint: s.endpoint(ref)}, nil
@@ -347,7 +347,7 @@ func (s *Server) StopSandbox(ctx context.Context, request *pb.StopSandboxRequest
 	if err != nil {
 		return nil, err
 	}
-	// ATE resumes the same snapshot if the previous call was interrupted.
+	// ATE can finish a suspension interrupted by a lost connection.
 	state, err := actorState(actor)
 	if err != nil && actor.GetStatus().GetState() != ate.ActorState_ACTOR_STATE_SUSPENDING {
 		return nil, err
