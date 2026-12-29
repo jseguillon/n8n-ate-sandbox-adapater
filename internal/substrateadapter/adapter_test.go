@@ -16,12 +16,14 @@ import (
 
 type memoryControl struct {
 	ate.ControlClient
-	template             *ate.ActorTemplate
-	actor                *ate.Actor
-	others               []*ate.Actor
-	policy               *ate.EgressPolicy
-	creates              int
-	createErr, resumeErr error
+	template *ate.ActorTemplate
+	actor    *ate.Actor
+	others   []*ate.Actor
+	policy   *ate.EgressPolicy
+	creates  int
+
+	createErr error
+	resumeErr error
 }
 
 func (m *memoryControl) GetActorTemplate(context.Context, *ate.GetActorTemplateRequest, ...grpc.CallOption) (*ate.ActorTemplate, error) {
