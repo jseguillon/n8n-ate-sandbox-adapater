@@ -135,6 +135,11 @@ ATE limits Actor names to 63 characters. The four-character prefix, 32 hexadecim
 
 Runner IDs (`runner_id`) must contain only lowercase ASCII letters, digits and hyphens. They must start and end with a letter or digit. The adapter rejects invalid or oversized IDs with gRPC `InvalidArgument` before creating the Actor.
 
+### Concurrent operations and resume status
+
+- **Independent workspaces can block each other.** Each adapter process uses one lock for all creates, starts, stops and deletes. A slow snapshot can delay a different workspace. The lock does not coordinate replicas.
+- **`StartSandbox` always reports `kept=FILES`.** After a ROOTFS restore, only files are guaranteed. For a running sandbox that has never stopped, n8n expects `MEMORY`. The response cannot distinguish these cases.
+
 ## Deployment contract
 
 See the [runner values](docs/examples/kind/n8n-sandbox-service/values.yaml) and [adapter chart](charts/substrate-adapter/README.md). Give the adapter ServiceAccount editor access only in its own Atespace. Mount the ATE API trust bundle and projected token, a gRPC server certificate and the shared adapter token. Allow only the runner identity at router ingress. The generated Go bindings in internal/pb come from the pinned service protocol.
@@ -181,9 +186,7 @@ Stock n8n 3.5.4 Assistant requests `public` even for local commands. Existing of
 
 The adapter supports workspace sandboxes without volume mounts. It does not implement `PutVolume` or code sandboxes. See the [n8n adapter guide](https://github.com/n8n-io/n8n-sandbox-service/blob/service/v1.20.0/docs/remote-runtime-adapter-guide.md) for the contract.
 
-- **Daemon.** The template starts `sandbox-daemon` on port 80 with `NET_BIND_SERVICE`. This differs from the stock image command on port 8081 and the capability-free profile. Review the [isolation requirements](SECURITY.md).
-- **Resume.** A stop waits for a durable ROOTFS snapshot. `StartSandbox` always reports `FILES`, even for a running sandbox that never stopped, where n8n expects `MEMORY`. Do not rely on process recovery.
-- **Concurrency.** One lock per adapter process serializes creates, starts, stops and deletes across all workspaces. Separate replicas do not share that lock. A create uses the caller's deadline. A delete waits for a local create to finish instead of cancelling it.
+The template starts `sandbox-daemon` on port 80 with `NET_BIND_SERVICE`. This differs from the stock image command on port 8081 and the capability-free profile. Review the [isolation requirements](SECURITY.md).
 
 The Kind example gives n8n an administrative API credential over internal HTTP. Review credential scope, network access and storage before sharing a deployment.
 
