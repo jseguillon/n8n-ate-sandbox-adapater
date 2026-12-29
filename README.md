@@ -121,7 +121,13 @@ A successful `CreateSandbox` call does not confirm that the deployment enforces 
 | `cpu_percent`, `memory_bytes` | The [ActorTemplate](docs/examples/kind/substrate/actor-template.yaml) sets CPU and memory. The adapter ignores per-sandbox values. |
 | `pids_limit` | The adapter cannot enforce a per-sandbox process limit. |
 | `blocked_cidrs` | The operator configures a shared [Envoy destination filter](SECURITY.md). The adapter ignores the requested list. |
-| `disk_bytes` | The adapter rejects nonzero disk limits. |
+| `disk_bytes` | The adapter accepts only zero, which means no disk limit. |
+
+### Disk usage
+
+The pinned Substrate release enforces **no per-Actor disk quota** on the writable root filesystem. A single workspace can fill the node's disk and disrupt every other Actor on that node.
+
+Track [Substrate issue #3602](https://github.com/agent-substrate/substrate/issues/3602) and upgrade as soon as a release supports this quota on gVisor. Verify that writes to the workspace root filesystem stop at the configured limit, including after resume. The [proposed DurableDir limit](https://github.com/agent-substrate/substrate/pull/4717) covers only those volumes. The example workspace writes directly to the root filesystem.
 
 ### Inventory labels
 
