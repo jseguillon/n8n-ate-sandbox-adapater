@@ -375,7 +375,7 @@ echo '::group::Verify n8n Agent files across egress changes'
 (
 	adapter_revision=$(kubectl --context "$context" -n "$SERVICE_NS" get deployment substrate-remote-adapter -o json | jq -er '.metadata.annotations["deployment.kubernetes.io/revision"]')
 	kubectl --context "$context" -n "$SERVICE_NS" patch deployment substrate-remote-adapter \
-		--type=strategic --patch-file docs/examples/kind/substrate/fork-test.yaml
+		--type=strategic --patch-file docs/examples/kind/substrate/adapter-fork-patch.yaml
 	trap '
 		kubectl --context "$context" -n "$SERVICE_NS" rollout undo deployment/substrate-remote-adapter --to-revision="$adapter_revision"
 		kubectl --context "$context" -n "$SERVICE_NS" rollout status deployment/substrate-remote-adapter --timeout=120s
