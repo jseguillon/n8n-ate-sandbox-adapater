@@ -233,8 +233,10 @@ func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxReq
 	if err := validateSandboxID(request.GetSandboxId()); err != nil {
 		return nil, err
 	}
-	s.mutations.Lock()
-	defer s.mutations.Unlock()
+	if s.db == nil {
+		s.mutations.Lock()
+		defer s.mutations.Unlock()
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, status.FromContextError(err).Err()
 	}
@@ -354,12 +356,23 @@ func (s *Server) GetSandbox(ctx context.Context, request *pb.GetSandboxRequest) 
 
 // StopSandbox waits for durable storage when it checkpoints a running Actor.
 func (s *Server) StopSandbox(ctx context.Context, request *pb.StopSandboxRequest) (*pb.StopSandboxResponse, error) {
+	if s.db != nil {
+		_, err := s.transition(ctx, request.GetSandboxId(), pb.SandboxState_SANDBOX_STATE_STOPPED)
+		if err != nil {
+			return nil, err
+		}
+		return &pb.StopSandboxResponse{}, nil
+	}
 	s.mutations.Lock()
 	defer s.mutations.Unlock()
 	actor, ref, err := s.lookup(ctx, request.GetSandboxId())
 	if err != nil {
 		return nil, err
 	}
+	return s.stopActor(ctx, actor, ref)
+}
+
+func (s *Server) stopActor(ctx context.Context, actor *ate.Actor, ref *ate.ObjectRef) (*pb.StopSandboxResponse, error) {
 	state, err := actorState(actor)
 	if err != nil {
 		return nil, err
@@ -378,12 +391,19 @@ func (s *Server) StopSandbox(ctx context.Context, request *pb.StopSandboxRequest
 
 // StartSandbox resumes a stopped Actor without claiming process restoration.
 func (s *Server) StartSandbox(ctx context.Context, request *pb.StartSandboxRequest) (*pb.StartSandboxResponse, error) {
+	if s.db != nil {
+		return s.transition(ctx, request.GetSandboxId(), pb.SandboxState_SANDBOX_STATE_RUNNING)
+	}
 	s.mutations.Lock()
 	defer s.mutations.Unlock()
 	actor, ref, err := s.lookup(ctx, request.GetSandboxId())
 	if err != nil {
 		return nil, err
 	}
+	return s.startActor(ctx, actor, ref)
+}
+
+func (s *Server) startActor(ctx context.Context, actor *ate.Actor, ref *ate.ObjectRef) (*pb.StartSandboxResponse, error) {
 	state, err := actorState(actor)
 	if err != nil {
 		return nil, err
@@ -406,14 +426,14 @@ func (s *Server) StartSandbox(ctx context.Context, request *pb.StartSandboxReque
 
 // DeleteSandbox supplies the observed UID to avoid deleting a replacement.
 func (s *Server) DeleteSandbox(ctx context.Context, request *pb.DeleteSandboxRequest) (*pb.DeleteSandboxResponse, error) {
-	s.mutations.Lock()
-	defer s.mutations.Unlock()
 	if s.db != nil {
 		if err := s.deleteMapped(ctx, request.GetSandboxId()); err != nil {
 			return nil, err
 		}
 		return &pb.DeleteSandboxResponse{}, nil
 	}
+	s.mutations.Lock()
+	defer s.mutations.Unlock()
 	actor, ref, err := s.lookup(ctx, request.GetSandboxId())
 	if status.Code(err) == codes.NotFound {
 		return &pb.DeleteSandboxResponse{}, nil

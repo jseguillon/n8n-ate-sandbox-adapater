@@ -254,3 +254,26 @@ func TestPostgresEgressAndUnlabelledInventory(t *testing.T) {
 		t.Fatal("direct lookup", err)
 	}
 }
+
+func TestPostgresStartHistory(t *testing.T) {
+	first, second, _, request := mappedServers(t)
+	ctx := t.Context()
+	if _, err := first.CreateSandbox(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	start := func(server *Server, want pb.StopKeeps) {
+		t.Helper()
+		got, err := server.StartSandbox(ctx, &pb.StartSandboxRequest{SandboxId: request.SandboxId})
+		if err != nil || got.GetKept() != want {
+			t.Fatalf("start kept %v, want %v, error %v", got.GetKept(), want, err)
+		}
+	}
+	start(second, pb.StopKeeps_STOP_KEEPS_MEMORY)
+	for _, server := range []*Server{first, second} {
+		if _, err := server.StopSandbox(ctx, &pb.StopSandboxRequest{SandboxId: request.SandboxId}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start(first, pb.StopKeeps_STOP_KEEPS_FILES)
+	start(second, pb.StopKeeps_STOP_KEEPS_FILES)
+}

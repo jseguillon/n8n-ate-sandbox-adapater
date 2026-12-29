@@ -24,7 +24,7 @@ func (s *Server) UsePostgres(ctx context.Context, pool *pgxpool.Pool) error {
 }
 
 func (s *Server) checkMappingTable(ctx context.Context) error {
-	_, err := s.db.Exec(ctx, "SELECT atespace, sandbox_id, actor_name, actor_uid, labels FROM sandbox_mapping LIMIT 0")
+	_, err := s.db.Exec(ctx, "SELECT atespace, sandbox_id, actor_name, actor_uid, labels, has_stopped FROM sandbox_mapping LIMIT 0")
 	return databaseError(ctx, err)
 }
 
@@ -41,14 +41,15 @@ func databaseError(ctx context.Context, err error) error {
 
 type mapping struct {
 	ID, Name, UID string
+	HasStopped    bool
 	Labels        map[string]string
 }
 
-const mappingColumns = "sandbox_id::text, actor_name, coalesce(actor_uid, ''), labels"
+const mappingColumns = "sandbox_id::text, actor_name, coalesce(actor_uid, ''), labels, has_stopped"
 
 func scanMapping(row pgx.Row) (mapping, error) {
 	var m mapping
-	err := row.Scan(&m.ID, &m.Name, &m.UID, &m.Labels)
+	err := row.Scan(&m.ID, &m.Name, &m.UID, &m.Labels, &m.HasStopped)
 	return m, err
 }
 
@@ -223,4 +224,44 @@ func (s *Server) listMapped(ctx context.Context, filter map[string]string) (*pb.
 		result.Sandboxes = append(result.Sandboxes, &pb.SandboxSummary{SandboxId: m.ID, Labels: m.Labels, State: state})
 	}
 	return result, nil
+}
+
+// Serialize lifecycle changes on one sandbox across all replicas.
+func (s *Server) transition(ctx context.Context, id string, target pb.SandboxState) (*pb.StartSandboxResponse, error) {
+	if err := validateSandboxID(id); err != nil {
+		return nil, err
+	}
+	tx, m, err := s.lockMapping(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rollbackMapping(tx)
+	if m.UID == "" {
+		return nil, status.Error(codes.Unavailable, "workspace creation incomplete")
+	}
+	actor, ref, err := s.mappedActor(ctx, m)
+	if err != nil {
+		return nil, err
+	}
+	stopped := actor.GetStatus().GetState() == ate.ActorState_ACTOR_STATE_SUSPENDED
+	var response *pb.StartSandboxResponse
+	if target == pb.SandboxState_SANDBOX_STATE_STOPPED {
+		_, err = s.stopActor(ctx, actor, ref)
+	} else {
+		response, err = s.startActor(ctx, actor, ref)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !m.HasStopped {
+		if stopped || target == pb.SandboxState_SANDBOX_STATE_STOPPED {
+			_, err = tx.Exec(ctx, "UPDATE sandbox_mapping SET has_stopped=true WHERE atespace=$1 AND sandbox_id=$2::text::uuid", s.space, id)
+			if err != nil {
+				return nil, databaseError(ctx, err)
+			}
+		} else {
+			response.Kept = pb.StopKeeps_STOP_KEEPS_MEMORY
+		}
+	}
+	return response, databaseError(ctx, tx.Commit(ctx))
 }

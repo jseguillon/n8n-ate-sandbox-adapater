@@ -104,12 +104,26 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	traceLifecycle := os.Getenv("SUBSTRATE_ADAPTER_TRACE_LIFECYCLE") == "true"
 	authenticate := func(ctx context.Context, request any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
 		values := metadata.ValueFromIncomingContext(ctx, "authorization")
 		if len(values) != 1 || subtle.ConstantTimeCompare([]byte(values[0]), []byte(expected)) != 1 {
 			return nil, status.Error(codes.Unauthenticated, "invalid adapter bearer token")
 		}
-		return next(ctx, request)
+		response, err := next(ctx, request)
+		if traceLifecycle && err == nil {
+			switch rpc := request.(type) {
+			case *pb.GetSandboxRequest:
+				if result, ok := response.(*pb.GetSandboxResponse); ok && result.GetState() == pb.SandboxState_SANDBOX_STATE_GONE {
+					slog.Info("GetSandbox GONE", "sandbox_id", rpc.GetSandboxId())
+				}
+			case *pb.ListSandboxesRequest:
+				slog.Info("ListSandboxes", "runner_id", rpc.GetLabels()["runner_id"])
+			case *pb.DeleteSandboxRequest:
+				slog.Info("DeleteSandbox", "sandbox_id", rpc.GetSandboxId())
+			}
+		}
+		return response, err
 	}
 	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(serverTLS)), grpc.UnaryInterceptor(authenticate), grpc.StreamInterceptor(func(_ any, _ grpc.ServerStream, _ *grpc.StreamServerInfo, _ grpc.StreamHandler) error {
 		return status.Error(codes.Unimplemented, "volume uploads are unsupported")

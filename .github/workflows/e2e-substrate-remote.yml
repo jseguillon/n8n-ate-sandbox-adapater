@@ -45,7 +45,13 @@ jobs:
           TEST_ADAPTER_POSTGRES_URL: postgres://postgres:local-test-only@127.0.0.1:5432/adapter_test?sslmode=disable
         run: go test -race -v -count=1 -run '^TestPostgres' ./internal/substrateadapter
   kind-tests:
-    name: Kind tests
+    name: Kind tests (${{ matrix.storage }})
+    strategy:
+      fail-fast: false
+      matrix:
+        storage: [names, postgres]
+    env:
+      KIND_STORAGE: ${{ matrix.storage }}
     needs: go-checks
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -87,19 +93,19 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: substrate-kind-diagnostics-${{ github.run_attempt }}
+          name: substrate-kind-diagnostics-${{ matrix.storage }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/substrate-kind-diagnostics
           retention-days: 7
           if-no-files-found: warn
       - name: Export the tested adapter
-        if: github.ref == 'refs/heads/main' && github.repository == 'jseguillon/n8n-ate-sandbox-adapater'
+        if: matrix.storage == 'names' && github.ref == 'refs/heads/main' && github.repository == 'jseguillon/n8n-ate-sandbox-adapater'
         run: |
           go install github.com/google/go-containerregistry/cmd/crane@v0.22.1
           mkdir -p "$RUNNER_TEMP/tested"
           docker save n8n-substrate-adapter:kind -o "$RUNNER_TEMP/tested/adapter"
           crane digest --tarball "$RUNNER_TEMP/tested/adapter" > "$RUNNER_TEMP/tested/digest"
       - name: Upload the tested adapter
-        if: github.ref == 'refs/heads/main' && github.repository == 'jseguillon/n8n-ate-sandbox-adapater'
+        if: matrix.storage == 'names' && github.ref == 'refs/heads/main' && github.repository == 'jseguillon/n8n-ate-sandbox-adapater'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tested-adapter

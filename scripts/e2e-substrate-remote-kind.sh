@@ -48,11 +48,13 @@ fi
 export SERVICE_NS=sandbox-system ATESPACE=n8n-workspaces ACTOR_TEMPLATE=n8n-golden-rootfs ATE_WORKLOAD=n8n-workspaces
 export ATE_API_ENDPOINT=api.ate-system.svc:443 ATE_TOKEN_AUDIENCE=api.ate-system.svc
 export ROUTER_ORIGIN=https://atenet-router.ate-system.svc:443
+postgres_guide=false
+if ! $local_run && [[ ${KIND_STORAGE:-} == postgres ]]; then postgres_guide=true; fi
 runner_count=1
 if ! $local_run; then runner_count=2; fi
 ate_version=v1.0.1
 ate_images=ghcr.io/agent-substrate/substrate
-worker_ns=sandbox-workers
+worker_ns="sandbox-workers"
 
 context="kind-$KIND_CLUSTER"
 forward_pid=
@@ -95,7 +97,7 @@ collect_diagnostics() {
 	fi
 	cp -- "$work/port-forward.log" "$artifacts/port-forward.log" 2>/dev/null || true
 	# Do not pass keys as process arguments or leave a copy in the artifact.
-	CI_EPHEMERAL_SECRETS="${api_key:-} ${runner_key:-} ${registration:-} ${adapter_key:-}" python3 - "$artifacts" <<'PY'
+	CI_EPHEMERAL_SECRETS="${api_key:-} ${runner_key:-} ${registration:-} ${adapter_key:-} ${pg_password:-}" python3 - "$artifacts" <<'PY'
 import os
 from pathlib import Path
 import re
@@ -221,6 +223,25 @@ golden_ready() {
 wait_for 'golden ROOTFS snapshot' 300 golden_ready
 # Use the same Kind CLI that created the nodes. Older releases cannot
 # import images into nodes with containerd config version 4.
+if $postgres_guide; then
+	pg_password=$(openssl rand -hex 32)
+	POSTGRES_PASSWORD="$pg_password" docker run -d --name guide-db --network kind -e POSTGRES_PASSWORD postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+	wait_for "PostgreSQL" 90 docker exec guide-db pg_isready -h 127.0.0.1 -U postgres
+	docker exec -i guide-db psql -U postgres -v ON_ERROR_STOP=1 <docs/postgres/schema.sql
+	# Hold only the marked creation open, after ATE allocates its Actor.
+	docker exec -i guide-db psql -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+CREATE FUNCTION delay_binding() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ PERFORM pg_sleep(15);
+ RETURN NEW;
+END $$;
+CREATE TRIGGER slow_create BEFORE UPDATE OF actor_uid ON sandbox_mapping
+ FOR EACH ROW WHEN (NEW.labels->>'guide_delay' = 'yes') EXECUTE FUNCTION delay_binding();
+SQL
+	pg_host=$(docker inspect -f '{{.NetworkSettings.Networks.kind.IPAddress}}' guide-db)
+	export ADAPTER_POSTGRES_SECRET=guide-db
+	printf 'postgres://postgres:%s@%s:5432/postgres?sslmode=disable' "$pg_password" "$pg_host" | k -n "$SERVICE_NS" create secret generic guide-db --from-file=url=/dev/stdin
+fi
 kind_bin=$(cd "$work/substrate" && hack/run-tool.sh --print-bin-path kind)
 PATH="${kind_bin%/*}:$PATH" bash scripts/deploy-substrate-remote-kind.sh --prepared
 openssl rand -hex 32 | tr -d '\n' | kubectl --context "$context" -n "$SERVICE_NS" create secret generic n8n-encryption --from-file=N8N_ENCRYPTION_KEY=/dev/stdin
@@ -243,6 +264,38 @@ runner_ready() {
 }
 wait_for 'healthy runners with capacity_total=0' 100 runner_ready
 echo 'PASS: all runners report capacity_total=0' | tee -a "$artifacts/steps.txt"
+
+if $postgres_guide; then
+	echo '::group::Remote Runtime guide 01–10'
+	k -n "$SERVICE_NS" set env deployment/substrate-remote-adapter SUBSTRATE_ADAPTER_TRACE_LIFECYCLE=true
+	k -n "$SERVICE_NS" rollout status deployment/substrate-remote-adapter --timeout=120s
+	mkdir "$work/client"
+	CGO_ENABLED=0 go test -c -o "$work/client/probe" ./internal/guide
+	docker build -t guide-client:kind -f - "$work/client" <<'DOCKER'
+FROM scratch
+COPY --chmod=0555 probe /probe
+USER 100:101
+ENTRYPOINT ["/probe","-test.v","-test.timeout=5m"]
+DOCKER
+	"$kind_bin" load docker-image --name "$KIND_CLUSTER" guide-client:kind
+	# Use the same projected identity and network path as the stock runner.
+	k -n "$SERVICE_NS" get statefulset sandbox-sysbox-runner -o json |
+		jq '.spec.template.spec as $spec | ($spec.containers[]|select(.name=="runner")) as $runner |
+ {apiVersion:"v1",kind:"Pod",metadata:{name:"guide-client"},spec:{
+ restartPolicy:"Never",serviceAccountName:$spec.serviceAccountName,automountServiceAccountToken:false,
+ securityContext:$spec.securityContext,volumes:[$spec.volumes[]|select(.name=="identity")],
+ containers:[{name:"probe",image:"guide-client:kind",imagePullPolicy:"Never",
+ securityContext:$runner.securityContext,volumeMounts:[$runner.volumeMounts[]|select(.name=="identity")],
+ env:([$runner.env[]|select(.name=="SANDBOX_RUNNER_REMOTE_ADAPTER_TOKEN" or .name=="SANDBOX_RUNNER_REMOTE_SANDBOX_IMAGE")]+[{name:"DISPOSABLE_POSTGRES_KIND",value:"true"}])}]}}' | k -n "$SERVICE_NS" create -f -
+	probe_done() { k -n "$SERVICE_NS" get pod guide-client -o json | jq -e '.status.phase=="Succeeded" or .status.phase=="Failed"' >/dev/null; }
+	wait_for "guide client" 330 probe_done
+	k -n "$SERVICE_NS" logs guide-client
+	k -n "$SERVICE_NS" get pod guide-client -o json | jq -e '.status.phase=="Succeeded"' >/dev/null
+	ate get actors --atespace "$ATESPACE" -o json | jq -e '[.actors[]? | select(.metadata.name | startswith("off-pg-")) | select(.status.state!="ACTOR_STATE_DELETING")] | length==0' >/dev/null
+	echo 'PASS: Adapter Guide 01–10 on PostgreSQL' | tee -a "$artifacts/steps.txt"
+	echo '::endgroup::'
+	wait_for 'runner health after guide client' 90 runner_ready
+fi
 
 echo '::group::Verify per-Actor routing over ATE mTLS'
 request() {
@@ -341,8 +394,16 @@ jq -es --arg marker "$left_marker" '([.[] | select(.type == "stdout") | .data] |
 	}
 echo 'PASS: streamed exec for the left workspace'
 # Find the Actor by UUID regardless of which runner handled creation.
-left_actor=$(ate get actors --atespace "$ATESPACE" -o json |
-	jq -er --arg prefix "off-${left//-/}-" '[.actors[].metadata.name | select(startswith($prefix))] | select(length == 1) | .[0]')
+if $postgres_guide; then
+	mapping() {
+		[[ $1 =~ ^[0-9a-f-]{36}$ ]] || return 1
+		docker exec guide-db psql -U postgres -At -v ON_ERROR_STOP=1 -c "SELECT actor_name,labels->>'runner_id',actor_uid FROM sandbox_mapping WHERE sandbox_id='$1'"
+	}
+	left_actor=$(mapping "$left" | cut -d'|' -f1)
+else
+	left_actor=$(ate get actors --atespace "$ATESPACE" -o json |
+		jq -er --arg prefix "off-${left//-/}-" '[.actors[].metadata.name | select(startswith($prefix))] | select(length == 1) | .[0]')
+fi
 actor() { ate get actor "$left_actor" --atespace "$ATESPACE" -o json; }
 actor >"$artifacts/actor-before.json"
 left_uid=$(jq -er '.metadata.uid | select(length > 0)' "$artifacts/actor-before.json")
@@ -404,5 +465,55 @@ if ((worker_count == 1)); then
 		"$api_url/sandboxes/$recovered/executions"
 	jq -es 'any(.[]; .type == "exit" and .exit_code == 0)' "$artifacts/exec-after-suspension.log" >/dev/null
 	echo 'PASS: new workspace runs commands after idle suspension frees worker resources' | tee -a "$artifacts/steps.txt"
+	echo '::endgroup::'
+fi
+
+if $postgres_guide; then
+	echo '::group::Guide 12 - restart one runner with its original ID'
+	wait_for 'healthy runners before restart' 90 runner_ready
+	check_file before-restart-right "$right" "$right_marker"
+	check_file before-restart-left "$left" "$left_marker"
+	owner=$(mapping "$left" | cut -d'|' -f2)
+	IFS='|' read -r survivor other survivor_uid <<<"$(mapping "$right")"
+	[[ $owner =~ ^sandbox-sysbox-runner-[01]$ && $other =~ ^sandbox-sysbox-runner-[01]$ && $owner != "$other" ]]
+	owned=$(docker exec guide-db psql -U postgres -At -c "SELECT sandbox_id FROM sandbox_mapping WHERE labels->>'runner_id'='$owner'")
+	grep -Fxq "$left" <<<"$owned"
+	runner_container() {
+		k -n "$SERVICE_NS" get pod "$owner" -o json | jq -er '.status.containerStatuses[]|select(.name=="runner" and .ready)|.containerID|split("//")[1]'
+	}
+	container_id=$(runner_container)
+	node=$(k -n "$SERVICE_NS" get pod "$owner" -o jsonpath='{.spec.nodeName}')
+	[[ $node == "$KIND_CLUSTER"-* && $container_id =~ ^[0-9a-f]{64}$ ]]
+	since=$(date -u +%FT%TZ)
+	# A graceful exit runs cleanup before the next process can see the inventory.
+	docker exec "$node" ctr -n k8s.io tasks kill --signal SIGKILL "$container_id"
+	restarted() {
+		local current
+		current=$(runner_container) && [[ -n $current && $current != "$container_id" ]]
+	}
+	wait_for 'runner restart' 120 restarted
+	wait_for 'both runners healthy' 90 runner_ready
+	k -n "$SERVICE_NS" logs deployment/substrate-remote-adapter --since-time="$since" >"$work/restart.log"
+	while read -r sandbox; do
+		awk -v owner="runner_id=$owner" -v id="sandbox_id=$sandbox" '/ListSandboxes/ && index($0,owner){listed=1} /DeleteSandbox/ && listed && index($0,id){deleted=1} END{exit !deleted}' "$work/restart.log"
+		[[ -z $(mapping "$sandbox") ]]
+	done <<<"$owned"
+	[[ $(mapping "$right") == "$survivor|$other|$survivor_uid" ]]
+	check_file after-restart-right "$right" "$right_marker"
+	echo 'PASS: guide 12 runner cleanup kept the other runner workspace' | tee -a "$artifacts/steps.txt"
+	echo '::endgroup::'
+
+	echo '::group::Guide 11 - external disappearance with an unreachable daemon'
+	[[ $survivor =~ ^web-pg-[0-9a-f]{32}$ && -n $survivor_uid ]]
+	ate get actor "$survivor" --atespace "$ATESPACE" -o json | jq -e --arg uid "$survivor_uid" '.metadata.uid==$uid and .status.state=="ACTOR_STATE_RUNNING"' >/dev/null
+	ate delete actor "$survivor" --atespace "$ATESPACE"
+	# A gateway HTTP response bypasses the remote runner's transport error path.
+	k -n ate-system scale deployment/atenet-router --replicas=0
+	k -n ate-system delete pods -l app=atenet-router --grace-period=1 --timeout=30s
+	status=$(curl --noproxy '*' -sS --max-time 30 -H @"$work/api-header" -o "$work/missing.json" -w '%{http_code}' "$api_url/sandboxes/$right/files/content?path=$path")
+	assert_equal 'missing workspace HTTP status' 404 "$status"
+	k -n "$SERVICE_NS" logs deployment/substrate-remote-adapter >"$work/lifecycle.log"
+	grep -F "GetSandbox GONE" "$work/lifecycle.log" | grep -F "sandbox_id=$right"
+	echo 'PASS: guide 11 adapter confirmed GONE and API returned 404' | tee -a "$artifacts/steps.txt"
 	echo '::endgroup::'
 fi

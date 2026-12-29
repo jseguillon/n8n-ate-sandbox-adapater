@@ -42,7 +42,7 @@ one GetActor, regardless of inventory size.
 ## Recovery limits
 
 A committed reservation precedes Actor creation. A retry resolves the same
-name after a lost response. Create and delete lock that row during ATE
+name after a lost response. Create, start, stop and delete lock that row during ATE
 calls. Once recorded, the Actor UID must still match. Delete removes the row
 after ATE confirms deletion or absence. An interrupted operation needs a
 retry. There is no background reconciliation. Inspect unresolved reservations
@@ -50,8 +50,12 @@ with a null Actor UID and compare their names against ATE before intervening.
 A database outage returns UNAVAILABLE. ATE and PostgreSQL have no shared
 transaction.
 
-The chart keeps one replica. Row locks do not coordinate concurrent start
-and stop operations across replicas or cancel a create on another replica.
+The chart keeps one replica. A delete waits for a creation that holds the row
+lock. Independent rows allow parallel work up to the connection pool limit.
+Start reports MEMORY for an active workspace until the first recorded stop.
+After that, it reports FILES, including on repeated calls. This assumes the
+adapter manages all transitions. ATE changes outside the adapter and lost
+database commits can invalidate this history.
 Runner affinity and runner startup cleanup still apply.
 
 ## Integration tests
@@ -60,3 +64,15 @@ Set `TEST_ADAPTER_POSTGRES_URL` to a disposable database where the test user
 can create schemas. Run `go test -race -count=1 -run TestPostgres ./internal/substrateadapter`.
 The tests use real PostgreSQL connections and a simulated ATE control API.
 Each test creates and removes its own schema.
+
+The PostgreSQL Kind job uses a dedicated external database on the disposable
+CI host. It runs the [adapter guide](https://github.com/n8n-io/n8n-sandbox-service/blob/service/v1.20.0/docs/remote-runtime-adapter-guide.md#test-your-adapter)
+over authenticated gRPC and checks daemon health through the router. A database
+trigger delays one UID update to test independent creates and a concurrent delete.
+The runner checks interrupt one runner and remove a test Actor. The job also
+stops the router to force a transport failure. An HTTP error from a reachable
+router does not trigger the runner's GetSandbox fallback.
+
+The job sets `SUBSTRATE_ADAPTER_TRACE_LIFECYCLE=true` to log runner IDs for
+lists and sandbox IDs for successful deletes and GONE responses. This logging
+is disabled by default.
