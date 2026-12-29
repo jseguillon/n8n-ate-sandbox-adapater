@@ -30,7 +30,6 @@
       "properties": {
         "atespace": {"$ref": "#/definitions/label"},
         "actorTemplate": {"$ref": "#/definitions/label"},
-        "previousActorTemplate": {"anyOf": [{"enum": [""]}, {"$ref": "#/definitions/label"}]},
         "apiEndpoint": {"type": "string", "pattern": "^[^/ ]+:[0-9]+$"},
         "routerOrigin": {"type": "string", "pattern": "^https://[^/@?# ]+/?$"},
         "tokenAudience": {"$ref": "#/definitions/text"},

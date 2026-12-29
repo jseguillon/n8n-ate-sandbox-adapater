@@ -187,25 +187,33 @@ func TestWorkspaceLifecycle(t *testing.T) {
 	}
 }
 
-func TestTemplateMigration(t *testing.T) {
-	adapter, err := New(&memoryControl{}, "n8n", "golden", "https://router.example", 2)
-	if err != nil {
+func TestInventoryUsesActorAtespaceAndName(t *testing.T) {
+	adapter, fake, request := newTestWorkspace(t)
+	if _, err := adapter.CreateSandbox(t.Context(), request); err != nil {
 		t.Fatal(err)
 	}
-	if err := adapter.MigrateTemplate("original"); err != nil {
-		t.Fatal(err)
+	if fake.actor.GetActorTemplate().GetName() != adapter.template {
+		t.Fatal("creation did not use the configured template")
 	}
-	name, err := actorName("f11d5c09-c059-4471-97b2-d8dc22c29861", "runner", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	actor := &ate.Actor{Metadata: &ate.ResourceMetadata{Atespace: "n8n", Name: name}, ActorTemplate: &ate.ObjectRef{Atespace: "n8n", Name: "original"}}
-	if _, _, ok := adapter.actorIdentity(actor); !ok || adapter.templateRef().Name != "golden" {
-		t.Fatal("lost original Actor or wrong creation template")
-	}
-	actor.ActorTemplate.Name = "unrelated"
-	if _, _, ok := adapter.actorIdentity(actor); ok {
-		t.Fatal("accepted unrelated template")
+
+	// The same name in another Atespace must not cause an ambiguous UUID.
+	fake.others = []*ate.Actor{{
+		Metadata:      &ate.ResourceMetadata{Atespace: "other", Name: fake.actor.Metadata.Name},
+		ActorTemplate: adapter.templateRef(),
+	}}
+	for _, template := range []*ate.ObjectRef{
+		{Atespace: adapter.space, Name: "different"},
+		nil,
+	} {
+		fake.actor.ActorTemplate = template
+		list, err := adapter.ListSandboxes(t.Context(), &pb.ListSandboxesRequest{})
+		if err != nil || len(list.GetSandboxes()) != 1 || list.Sandboxes[0].SandboxId != request.SandboxId {
+			t.Fatalf("inventory with template %v: %v, %v", template, list, err)
+		}
+		actor, _, err := adapter.lookup(t.Context(), request.SandboxId)
+		if err != nil || actor != fake.actor {
+			t.Fatalf("lookup with template %v: got %v, %v", template, actor, err)
+		}
 	}
 }
 

@@ -86,11 +86,6 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if previous := os.Getenv("SUBSTRATE_PREVIOUS_ACTOR_TEMPLATE"); previous != "" {
-		if err := adapter.MigrateTemplate(previous); err != nil {
-			return err
-		}
-	}
 	slog.Warn("The experimental remote runtime uses an ActorTemplate with port 80 and NET_BIND_SERVICE")
 	serverTLS, err := serverTLSConfig(os.Getenv("SUBSTRATE_ADAPTER_TLS_CERT_FILE"), os.Getenv("SUBSTRATE_ADAPTER_TLS_KEY_FILE"))
 	if err != nil {

@@ -57,10 +57,6 @@ spec:
               value: {{ .Values.ate.atespace | quote }}
             - name: SUBSTRATE_ACTOR_TEMPLATE
               value: {{ .Values.ate.actorTemplate | quote }}
-            {{- with .Values.ate.previousActorTemplate }}
-            - name: SUBSTRATE_PREVIOUS_ACTOR_TEMPLATE
-              value: {{ . | quote }}
-            {{- end }}
             - name: SUBSTRATE_API_ENDPOINT
               value: {{ .Values.ate.apiEndpoint | quote }}
             - name: SUBSTRATE_ROUTER_ORIGIN

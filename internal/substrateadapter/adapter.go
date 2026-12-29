@@ -3,7 +3,6 @@ package substrateadapter
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -25,12 +24,12 @@ var label = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 // Server is a shared adapter backed by a dedicated ActorTemplate.
 type Server struct {
 	pb.UnimplementedRemoteRuntimeServer
-	control                                   ate.ControlClient
-	space, template, previousTemplate, router string
-	capacity                                  int32
-	mutations                                 sync.Mutex
-	labelsMu                                  sync.RWMutex
-	extraLabelsByUID                          map[string]map[string]string
+	control                 ate.ControlClient
+	space, template, router string
+	capacity                int32
+	mutations               sync.Mutex
+	labelsMu                sync.RWMutex
+	extraLabelsByUID        map[string]map[string]string
 }
 
 // New binds a server to one Atespace and template.
@@ -46,16 +45,6 @@ func New(control ate.ControlClient, space, template, router string, capacity int
 		router: strings.TrimSuffix(router, "/"), capacity: capacity,
 		extraLabelsByUID: make(map[string]map[string]string),
 	}, nil
-}
-
-// MigrateTemplate keeps the original Actor names during a template change.
-// Call it before serving requests.
-func (s *Server) MigrateTemplate(previous string) error {
-	if !label.MatchString(previous) || previous == s.template {
-		return errors.New("invalid previous ActorTemplate")
-	}
-	s.previousTemplate = previous
-	return nil
 }
 
 func (s *Server) templateRef() *ate.ObjectRef {
@@ -90,11 +79,10 @@ func (s *Server) endpoint(ref *ate.ObjectRef) *pb.DaemonEndpoint {
 	return &pb.DaemonEndpoint{BaseUrl: s.router, Headers: map[string]string{"ate-target-actor": ref.GetAtespace() + "/" + ref.GetName()}}
 }
 
-// Only accept canonical names in the configured Atespace and templates.
+// Existing Actors keep their identity when the creation template changes.
 func (s *Server) actorIdentity(actor *ate.Actor) (id, runner string, ok bool) {
-	meta, template := actor.GetMetadata(), actor.GetActorTemplate()
-	if meta.GetAtespace() != s.space || template.GetAtespace() != s.space ||
-		(template.GetName() != s.template && (s.previousTemplate == "" || template.GetName() != s.previousTemplate)) {
+	meta := actor.GetMetadata()
+	if meta.GetAtespace() != s.space {
 		return "", "", false
 	}
 	name := meta.GetName()

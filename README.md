@@ -91,7 +91,7 @@ To delete a cluster and its data, use `kind delete cluster --name n8n-ate-helm`.
 
 ## Shared runners
 
-Use one adapter per trusted Atespace and template. Any authenticated runner in this scope can address a sandbox by UUID. The adapter lists Actors in the Atespace and checks their template. Duplicate sandbox UUIDs block operations until the conflict is resolved.
+Use a dedicated Atespace for each adapter. Any authenticated runner can manage sandboxes by UUID. The adapter recognizes Actors by name within that Atespace, regardless of their template. Duplicate sandbox UUIDs block operations until the conflict is resolved.
 
 Actor names contain the egress prefix (`nr-` for offline or `web-` for public), the UUID without dashes and the creating runner's ID if supplied. The ID is visible in ATE and routing headers. A retry from another runner keeps the same Actor and runner label.
 
@@ -132,7 +132,7 @@ kubectl -n sandbox-workers get workerpool
 
 The adapter requires a ROOTFS ActorTemplate with a ready golden snapshot tag. The Kind installer waits up to five minutes for the template controller. A missing tag makes the adapter temporarily unavailable. A failed build or disabled golden snapshots prevent readiness. Individual workspace suspensions still use synchronous durability.
 
-When switching an existing deployment to a new template with the same image and limits, set `SUBSTRATE_PREVIOUS_ACTOR_TEMPLATE` to the original name before starting the adapter. Keep it set while Actors use that template. Existing Actors keep their template. New Actors use the golden template. Update the adapter alone to avoid runner cleanup.
+The configured ActorTemplate applies to new Actors. Existing Actors keep their template and remain accessible by UUID. Update the adapter alone to avoid runner cleanup.
 
 ## Workspace network access
 
