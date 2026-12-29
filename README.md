@@ -8,7 +8,7 @@ Checked items are implemented in this branch.
 
 - [x] **Proof of concept.** Run stock n8n with a custom Sandbox Service build that supports mTLS from the remote runner to the ATE router and workspace stop and resume.
 - [x] **Unmodified upstream Sandbox Service.** Use the released API and remote runner with daemon mTLS and workspace stop/start.
-- [ ] **Adapter scalability.** Allow independent workspaces to suspend and resume concurrently while protecting each workspace and enforcing capacity within one adapter process.
+- [ ] **Adapter scalability.** Allow independent workspaces to suspend and resume concurrently while protecting each workspace within one adapter process.
 - [ ] **mTLS from the remote runner to the adapter.** Verify the runner’s client certificate on the gRPC connection using a CA independent of ATE. Keep bearer authentication enabled.
 - [ ] **Remote runner configuration.** Document the gRPC address, shared token and TLS environment variables for both sides in one place.
 - [ ] **Adapter metrics.** Expose Prometheus metrics for adapter lock waits, local rejections, workspace bindings and the Go process.
@@ -122,9 +122,9 @@ The runner forwards StopSandbox. The adapter immediately requests synchronous su
 
 ## Workspace capacity
 
-Kind sets the adapter's `runner.capacity` to `0` and Sandbox Service's `runner.config.capacityTotal` to `"0"`. Each runner reports `capacity_total: 0` (unlimited) and counts its own workspaces, including suspended ones, in `capacity_used`. Check both fields with `GET /admin/runners`. Worker resources determine how many Actors can run concurrently.
+The adapter always reports `capacity_total: 0` and applies no workspace quota. Kind sets `runner.config.capacityTotal` to `"0"` in the Sandbox Service chart, so runners also accept workspaces without a fixed limit. Each runner reports its own `capacity_used`, including suspended workspaces. Check both fields with `GET /admin/runners`.
 
-The standalone adapter chart defaults to a shared quota of 16 workspaces. A positive quota also becomes the total reported by each runner. With multiple runners, the sum of their reported totals can exceed the shared quota.
+ATE places running Actors on workers. The adapter forwards ATE errors, including `ResourceExhausted`, with their original message. Placement can fail after ATE creates the Actor. The n8n `CAPACITY_EXHAUSTED` response would incorrectly imply that nothing was created.
 
 If ATE reports `no worker has room for the actor`, check the WorkerPool separately. Fresh local Kind deployments use three workers, each requesting 1 CPU and 4 GiB of memory with a 3 CPU limit. Set `ATE_WORKER_COUNT` before first deployment on smaller hosts. CI uses one worker. To add capacity to an existing installation without restarting the runner, increase the WorkerPool replica count.
 

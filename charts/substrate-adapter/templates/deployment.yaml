@@ -51,8 +51,6 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           env:
-            - name: SUBSTRATE_ADAPTER_CAPACITY
-              value: {{ .Values.runner.capacity | quote }}
             - name: SUBSTRATE_ATESPACE
               value: {{ .Values.ate.atespace | quote }}
             - name: SUBSTRATE_ACTOR_TEMPLATE

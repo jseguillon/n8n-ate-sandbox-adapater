@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"strconv"
 	"strings"
 
 	"github.com/jseguillon/n8n-ate-sandbox-adapater/internal/pb"
@@ -53,12 +52,8 @@ func run() error {
 		return errors.New("set an adapter bearer token of at least 32 characters")
 	}
 	expected := "Bearer " + token
-	capacity, err := strconv.ParseInt(os.Getenv("SUBSTRATE_ADAPTER_CAPACITY"), 10, 32)
-	if err != nil || capacity < 0 {
-		return errors.New("set SUBSTRATE_ADAPTER_CAPACITY to a non-negative integer")
-	}
 	address := os.Getenv("SUBSTRATE_API_ENDPOINT")
-	if _, _, err = net.SplitHostPort(address); err != nil {
+	if _, _, err := net.SplitHostPort(address); err != nil {
 		return errors.New("set SUBSTRATE_API_ENDPOINT to host:port")
 	}
 	raw, err := os.ReadFile(os.Getenv("SUBSTRATE_CA_FILE"))
@@ -82,7 +77,7 @@ func run() error {
 			slog.Warn("Closing ATE connection failed", "error", err)
 		}
 	}()
-	adapter, err := substrateadapter.New(ate.NewControlClient(controlConn), os.Getenv("SUBSTRATE_ATESPACE"), os.Getenv("SUBSTRATE_ACTOR_TEMPLATE"), os.Getenv("SUBSTRATE_ROUTER_ORIGIN"), int32(capacity))
+	adapter, err := substrateadapter.New(ate.NewControlClient(controlConn), os.Getenv("SUBSTRATE_ATESPACE"), os.Getenv("SUBSTRATE_ACTOR_TEMPLATE"), os.Getenv("SUBSTRATE_ROUTER_ORIGIN"))
 	if err != nil {
 		return err
 	}

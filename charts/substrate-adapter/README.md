@@ -25,7 +25,7 @@ helm upgrade --install substrate-remote-adapter ./charts/substrate-adapter \
 
 Skip creation of resources you already provisioned. The [values](values.yaml) support existing identities through `serviceAccount.create=false` and `serviceAccount.name`, private registries through `imagePullSecrets`, and an immutable image through `image.digest`. The default tag is the tested commit in Chart.yaml.
 
-A positive `runner.capacity` limits workspaces across all runners. Set it to zero to use each runner's own limit. For unlimited admission, also set `runner.config.capacityTotal` to `"0"` in the Sandbox Service chart.
+The adapter always reports `capacity_total: 0`. Set `runner.config.capacityTotal` in the Sandbox Service chart to limit workspaces per runner. The Kind example uses `"0"` for unlimited admission. ATE worker resources still limit concurrent execution.
 
 ## Identity and rotation
 

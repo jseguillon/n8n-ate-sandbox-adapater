@@ -7,7 +7,7 @@ This repository ships the Go gRPC adapter for the n8n Sandbox Service remote run
 - Keep stock n8n and Sandbox Service unchanged unless the user explicitly requests changes there. Use official release tags for the API and runner. Leave managed workspaces to suspend naturally so they remain available for inspection. Update the Sandbox Service OCI chart version in `scripts/deploy-substrate-remote-kind.sh` and the base digest in `Dockerfile.workspace` together. The chart appVersion sets both image tags. Verify the runner patch against the rendered StatefulSet. Check the release protobuf against the generated bindings.
 - The module path and GitHub repository really use the spelling `n8n-ate-sandbox-adapater`. The GHCR image uses the same spelling.
 - Keep the user's local `LIMITATIONS.md` untracked unless explicitly asked to commit it. Check `git status` before editing or staging. Preserve unrelated work and never stage credentials, kubeconfigs or test artifacts.
-- `cmd/substrate-adapter` loads configuration and authenticates RPCs. `internal/substrateadapter` owns the lifecycle, capacity, template checks and egress policy. The generated bindings in `internal/pb` must match the pinned remote runtime protobuf. Do not edit them by hand.
+- `cmd/substrate-adapter` loads configuration and authenticates RPCs. `internal/substrateadapter` owns the lifecycle, template checks and egress policy. The generated bindings in `internal/pb` must match the pinned remote runtime protobuf. Do not edit them by hand.
 
 ## Runtime invariants
 
