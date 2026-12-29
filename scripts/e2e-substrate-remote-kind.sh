@@ -371,3 +371,38 @@ check_file read-right-after-resume "$right" "$right_marker"
 
 echo 'PASS: isolated workspace routing, streamed exec, suspend/resume with the same Actor and file.'
 echo '::endgroup::'
+
+# Three one-CPU Actors fill the single three-CPU worker used in CI.
+if ((worker_count == 1)); then
+	echo '::group::Verify WorkerPool saturation and recovery'
+	ate get actors --atespace "$ATESPACE" -o json >"$artifacts/actors-before-overflow.json"
+	jq -e '[.actors[] | select(.status.state == "ACTOR_STATE_RUNNING")] | length == 3' \
+		"$artifacts/actors-before-overflow.json" >/dev/null
+
+	status=$(curl --noproxy '*' -sS --max-time 180 -H @"$work/api-header" \
+		-H 'Content-Type: application/json' --data '{"egress":"none"}' \
+		-o "$artifacts/worker-full.json" -w '%{http_code}' "$api_url/sandboxes")
+	assert_equal 'worker-full HTTP status' 500 "$status"
+	jq -e '.code == 500 and (.error | contains("ResourceExhausted") and contains("no worker has room for the actor"))' \
+		"$artifacts/worker-full.json" >/dev/null || {
+		echo '::error::Expected an ATE placement error. See worker-full.json.'
+		exit 1
+	}
+	echo 'PASS: full WorkerPool returns HTTP 500 with ATE ResourceExhausted' | tee -a "$artifacts/steps.txt"
+
+	routing_workspaces_stopped() {
+		local id
+		for id in "$left" "$right" "$third"; do
+			api "$api_url/sandboxes/$id" | jq -e '.status == "stopped"' >/dev/null || return 1
+		done
+	}
+	wait_for 'idle suspension of the three routing workspaces' 180 routing_workspaces_stopped
+	kubectl --context "$context" -n "$SERVICE_NS" rollout status statefulset/sandbox-sysbox-runner --timeout=120s
+	wait_for 'healthy runners after suspension' 100 runner_ready
+	recovered=$(create after-suspension none)
+	request exec-after-suspension -H 'Content-Type: application/json' --data '{"command":"true","timeout_ms":10000}' \
+		"$api_url/sandboxes/$recovered/executions"
+	jq -es 'any(.[]; .type == "exit" and .exit_code == 0)' "$artifacts/exec-after-suspension.log" >/dev/null
+	echo 'PASS: new workspace runs commands after idle suspension frees worker resources' | tee -a "$artifacts/steps.txt"
+	echo '::endgroup::'
+fi

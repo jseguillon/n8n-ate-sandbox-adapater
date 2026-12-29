@@ -128,6 +128,8 @@ ATE places running Actors on workers. The adapter forwards ATE errors, including
 
 If ATE reports `no worker has room for the actor`, check the WorkerPool separately. Fresh local Kind deployments use three workers, each requesting 1 CPU and 4 GiB of memory with a 3 CPU limit. Set `ATE_WORKER_COUNT` before first deployment on smaller hosts. CI uses one worker. To add capacity to an existing installation without restarting the runner, increase the WorkerPool replica count.
 
+With one worker (`ATE_WORKER_COUNT=1`), the Kind test fills all three CPUs and checks that Sandbox Service returns HTTP 500 with the ATE `ResourceExhausted` message. After idle suspension, the test creates another workspace and runs a command in it.
+
 ```sh
 kubectl -n sandbox-workers patch workerpool n8n-workspaces --type=merge -p '{"spec":{"replicas":3}}'
 kubectl -n sandbox-workers get workerpool
