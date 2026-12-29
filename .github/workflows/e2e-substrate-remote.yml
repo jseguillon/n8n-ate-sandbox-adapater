@@ -18,6 +18,17 @@ jobs:
     name: Go checks
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+        env:
+          POSTGRES_DB: adapter_test
+          POSTGRES_PASSWORD: local-test-only
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d adapter_test"
+          --health-interval 2s --health-timeout 5s --health-retries 15
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
@@ -29,6 +40,10 @@ jobs:
         run: |
           for script in scripts/*.sh; do bash -n "$script"; done
           make test
+      - name: Test PostgreSQL workspace mappings with the race detector
+        env:
+          TEST_ADAPTER_POSTGRES_URL: postgres://postgres:local-test-only@127.0.0.1:5432/adapter_test?sslmode=disable
+        run: go test -race -v -count=1 -run '^TestPostgres' ./internal/substrateadapter
   kind-tests:
     name: Kind tests
     needs: go-checks
