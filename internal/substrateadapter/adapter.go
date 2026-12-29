@@ -26,6 +26,7 @@ type Server struct {
 	control                 ate.ControlClient
 	space, template, router string
 	mutations               sync.Mutex
+	creates                 createTracker
 	labelsMu                sync.RWMutex
 	extraLabelsByUID        map[string]map[string]string
 }
@@ -223,6 +224,12 @@ func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxReq
 	if err := validateSandboxID(request.GetSandboxId()); err != nil {
 		return nil, err
 	}
+	ctx, finish, err := s.creates.beginCreate(ctx, request.GetSandboxId())
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
+
 	s.mutations.Lock()
 	defer s.mutations.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -292,7 +299,7 @@ func (s *Server) CreateSandbox(ctx context.Context, request *pb.CreateSandboxReq
 	}
 	if actor.GetStatus().GetState() != ate.ActorState_ACTOR_STATE_RUNNING {
 		if _, err = s.control.ResumeActor(ctx, &ate.ResumeActorRequest{Actor: ref}); err != nil {
-			return nil, err
+			return nil, transitionError(err)
 		}
 	}
 	return &pb.CreateSandboxResponse{DaemonEndpoint: s.endpoint(ref)}, nil
@@ -331,6 +338,14 @@ func (s *Server) GetSandbox(ctx context.Context, request *pb.GetSandboxRequest) 
 	return result, nil
 }
 
+// The runner retries Unavailable when another replica holds the ATE lease.
+func transitionError(err error) error {
+	if status.Code(err) == codes.Aborted {
+		return status.Error(codes.Unavailable, status.Convert(err).Message())
+	}
+	return err
+}
+
 // StopSandbox waits for durable storage when it checkpoints a running Actor.
 func (s *Server) StopSandbox(ctx context.Context, request *pb.StopSandboxRequest) (*pb.StopSandboxResponse, error) {
 	s.mutations.Lock()
@@ -339,8 +354,9 @@ func (s *Server) StopSandbox(ctx context.Context, request *pb.StopSandboxRequest
 	if err != nil {
 		return nil, err
 	}
+	// ATE can finish a suspension interrupted by a lost connection.
 	state, err := actorState(actor)
-	if err != nil {
+	if err != nil && actor.GetStatus().GetState() != ate.ActorState_ACTOR_STATE_SUSPENDING {
 		return nil, err
 	}
 	if state == pb.SandboxState_SANDBOX_STATE_GONE {
@@ -349,7 +365,7 @@ func (s *Server) StopSandbox(ctx context.Context, request *pb.StopSandboxRequest
 	if state != pb.SandboxState_SANDBOX_STATE_STOPPED {
 		_, err = s.control.SuspendActor(ctx, &ate.SuspendActorRequest{Actor: ref, Options: &ate.SuspendOptions{Mode: ate.DurabilityMode_DURABILITY_MODE_SYNCHRONOUS}})
 		if err != nil {
-			return nil, err
+			return nil, transitionError(err)
 		}
 	}
 	return &pb.StopSandboxResponse{}, nil
@@ -364,7 +380,7 @@ func (s *Server) StartSandbox(ctx context.Context, request *pb.StartSandboxReque
 		return nil, err
 	}
 	state, err := actorState(actor)
-	if err != nil {
+	if err != nil && actor.GetStatus().GetState() != ate.ActorState_ACTOR_STATE_RESUMING {
 		return nil, err
 	}
 	if state == pb.SandboxState_SANDBOX_STATE_GONE {
@@ -373,18 +389,23 @@ func (s *Server) StartSandbox(ctx context.Context, request *pb.StartSandboxReque
 	if err = s.checkPolicy(ctx, ref); err != nil {
 		return nil, err
 	}
-	kept := pb.StopKeeps_STOP_KEEPS_FILES
-	if state == pb.SandboxState_SANDBOX_STATE_STOPPED {
+	if state != pb.SandboxState_SANDBOX_STATE_RUNNING {
 		_, err = s.control.ResumeActor(ctx, &ate.ResumeActorRequest{Actor: ref})
 		if err != nil {
-			return nil, err
+			return nil, transitionError(err)
 		}
 	}
-	return &pb.StartSandboxResponse{DaemonEndpoint: s.endpoint(ref), Kept: kept}, nil
+	return &pb.StartSandboxResponse{DaemonEndpoint: s.endpoint(ref), Kept: pb.StopKeeps_STOP_KEEPS_FILES}, nil
 }
 
 // DeleteSandbox supplies the observed UID to avoid deleting a replacement.
 func (s *Server) DeleteSandbox(ctx context.Context, request *pb.DeleteSandboxRequest) (*pb.DeleteSandboxResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, status.FromContextError(err).Err()
+	}
+	finish := s.creates.beginDelete(request.GetSandboxId())
+	defer finish()
+
 	s.mutations.Lock()
 	defer s.mutations.Unlock()
 	actor, ref, err := s.lookup(ctx, request.GetSandboxId())
@@ -430,7 +451,7 @@ func (s *Server) ListSandboxes(ctx context.Context, request *pb.ListSandboxesReq
 		}
 		state, stateErr := actorState(entry.actor)
 		if stateErr != nil {
-			state = pb.SandboxState_SANDBOX_STATE_STOPPED
+			return nil, stateErr
 		}
 		result.Sandboxes = append(result.Sandboxes, &pb.SandboxSummary{
 			SandboxId: entry.id, State: state, Labels: labels,

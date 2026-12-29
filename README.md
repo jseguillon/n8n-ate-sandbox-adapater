@@ -120,6 +120,14 @@ The Sandbox Service API chooses when to suspend an idle general workspace. The K
 
 The runner forwards StopSandbox. The adapter immediately requests synchronous suspension from ATE and waits for durable storage. Configure the idle window on the Sandbox Service API. The adapter chart has no idle timeout.
 
+When the runner repeats a create request, the adapter looks up the Actor by sandbox UUID, checks its network policy and starts it if needed. If ATE reports a lease conflict during suspension or resume, including the first start, the adapter returns `Unavailable` so the runner can retry.
+
+A repeated stop or start can finish a matching ATE transition. An opposite transition returns `Unavailable`. During a transition, `GetSandbox` and any `ListSandboxes` request that includes the Actor return `Unavailable`. The inventory remains available to runners whose filters exclude the Actor.
+
+### Deletion during creation
+
+`DeleteSandbox` cancels active and queued creates for the same sandbox UUID on the receiving adapter. It waits for the active call to return, then looks up the Actor and deletes it using its observed UID. A repeated delete succeeds if the Actor is absent. Cancellation does not reach calls on other adapter replicas.
+
 ## Workspace capacity
 
 The adapter always reports `capacity_total: 0` and applies no workspace quota. Kind sets `runner.config.capacityTotal` to `"0"` in the Sandbox Service chart, so runners also accept workspaces without a fixed limit. Each runner reports its own `capacity_used`, including suspended workspaces. Check both fields with `GET /admin/runners`.
