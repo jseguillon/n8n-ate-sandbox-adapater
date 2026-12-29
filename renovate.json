@@ -1,0 +1,59 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "timezone": "Europe/Paris",
+  "ignorePaths": ["**/node_modules/**", "**/vendor/**", "charts/substrate-adapter/values.yaml"],
+  "schedule": ["* 0-7 * * 1"],
+  "enabledManagers": ["gomod", "github-actions", "dockerfile", "helm-values", "custom.regex"],
+  "customManagers": [
+    {
+      "description": "Substrate release and bootstrap commit for Kind",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^scripts/(bootstrap|e2e)-substrate-remote-kind\\.sh$/"
+      ],
+      "matchStrings": [
+        "ate_version=(?<currentValue>v\\d+\\.\\d+\\.\\d+)(?:\\nate_revision=(?<currentDigest>[a-f0-9]{40}))?"
+      ],
+      "datasourceTemplate": "github-tags",
+      "depNameTemplate": "agent-substrate/substrate",
+      "versioningTemplate": "semver-coerced"
+    },
+    {
+      "description": "RemoteRuntime protobuf and generated Go bindings",
+      "customType": "regex",
+      "managerFilePatterns": ["/^internal/pb/service\\.version$/"],
+      "matchStrings": ["service/v(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
+      "datasourceTemplate": "github-tags",
+      "depNameTemplate": "n8n-io/n8n-sandbox-service",
+      "extractVersionTemplate": "^service/v(?<version>\\d+\\.\\d+\\.\\d+)$",
+      "versioningTemplate": "semver"
+    },
+    {
+      "description": "OCI charts installed by Helm",
+      "customType": "regex",
+      "managerFilePatterns": ["/^scripts/(deploy|e2e)-substrate-remote-kind\\.sh$/"],
+      "matchStrings": ["oci://(?<depName>[^\\s]+)\\s+(?:\\\\\\s+)?--version (?<currentValue>v?\\d+\\.\\d+\\.\\d+)"],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "semver-coerced"
+    },
+    {
+      "description": "Offline Assistant SDK",
+      "customType": "regex",
+      "managerFilePatterns": ["/^Dockerfile\\.workspace$/"],
+      "matchStrings": ["@n8n/workflow-sdk@(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
+      "depNameTemplate": "@n8n/workflow-sdk",
+      "datasourceTemplate": "npm"
+    }
+  ],
+  "packageRules": [
+    {
+      "matchPackageNames": ["agent-substrate/substrate", "go.ate.dev/substrate"],
+      "groupName": "Substrate"
+    },
+    {
+      "matchDepNames": ["@n8n/workflow-sdk"],
+      "followTag": "stable"
+    }
+  ]
+}

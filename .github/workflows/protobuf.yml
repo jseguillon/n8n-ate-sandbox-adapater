@@ -1,0 +1,29 @@
+name: Check RemoteRuntime protobuf
+
+on:
+  pull_request:
+    paths:
+      - internal/pb/**
+      - .github/workflows/protobuf.yml
+
+permissions:
+  contents: read
+
+jobs:
+  protobuf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+      - name: Check generated Go bindings against Sandbox Service
+        shell: bash
+        run: |
+          release=$(cat internal/pb/service.version)
+          [[ "$release" =~ ^service/v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          upstream="https://raw.githubusercontent.com/n8n-io/n8n-sandbox-service/$release/internal/runner/runtime/remote/pb"
+          for file in remoteruntime.pb.go remoteruntime_grpc.pb.go; do
+            curl --fail --silent --show-error --retry 2 "$upstream/$file" --output "$RUNNER_TEMP/$file"
+            diff -u "internal/pb/$file" "$RUNNER_TEMP/$file"
+          done
