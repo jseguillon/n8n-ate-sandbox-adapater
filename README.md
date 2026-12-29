@@ -120,6 +120,8 @@ The Sandbox Service API chooses when to suspend an idle general workspace. The K
 
 The runner forwards StopSandbox. The adapter immediately requests synchronous suspension from ATE and waits for durable storage. Configure the idle window on the Sandbox Service API. The adapter chart has no idle timeout.
 
+The adapter retries a matching ATE suspension or resume when the runner repeats an interrupted request. An opposite transition returns `Unavailable`. During a transition, `GetSandbox` and any `ListSandboxes` request that includes the Actor return `Unavailable`. The inventory remains available to runners whose filters exclude the Actor.
+
 ## Workspace capacity
 
 The adapter always reports `capacity_total: 0` and applies no workspace quota. Kind sets `runner.config.capacityTotal` to `"0"` in the Sandbox Service chart, so runners also accept workspaces without a fixed limit. Each runner reports its own `capacity_used`, including suspended workspaces. Check both fields with `GET /admin/runners`.

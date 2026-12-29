@@ -469,6 +469,7 @@ func TestRunnerInventoryAcrossPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	duplicate := &ate.Actor{
+		Status:        &ate.ActorStatus{State: ate.ActorState_ACTOR_STATE_SUSPENDED},
 		Metadata:      &ate.ResourceMetadata{Atespace: adapter.space, Name: name},
 		ActorTemplate: adapter.templateRef(),
 	}
