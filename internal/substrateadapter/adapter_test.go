@@ -371,3 +371,71 @@ func TestAmbiguousActorNames(t *testing.T) {
 		t.Fatalf("ambiguous delete: %v", err)
 	}
 }
+
+type pagedActorControl struct {
+	ate.ControlClient
+	pagesByToken map[string]*ate.ListActorsResponse
+}
+
+func (control *pagedActorControl) ListActors(_ context.Context, request *ate.ListActorsRequest, _ ...grpc.CallOption) (*ate.ListActorsResponse, error) {
+	token := request.GetOptions().GetPageToken()
+	page, ok := control.pagesByToken[token]
+	if !ok {
+		return nil, status.Errorf(codes.InvalidArgument, "unexpected or repeated page token %q", token)
+	}
+	delete(control.pagesByToken, token)
+	return page, nil
+}
+
+func TestDuplicateUUIDAcrossInventoryPages(t *testing.T) {
+	adapter, fake, request := newTestWorkspace(t)
+	if _, err := adapter.CreateSandbox(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+	name, err := actorName(request.SandboxId, "another-runner", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	duplicate := &ate.Actor{
+		Metadata:      &ate.ResourceMetadata{Atespace: adapter.space, Name: name},
+		ActorTemplate: adapter.templateRef(),
+	}
+	pages := &pagedActorControl{pagesByToken: map[string]*ate.ListActorsResponse{
+		"":       {Actors: []*ate.Actor{fake.actor}, NextPageToken: "second"},
+		"second": {Actors: []*ate.Actor{duplicate}},
+	}}
+	adapter.control = pages
+
+	// The runner filter must not hide a duplicate on another page.
+	list, err := adapter.ListSandboxes(t.Context(), &pb.ListSandboxesRequest{Labels: request.Labels})
+	if status.Code(err) != codes.FailedPrecondition || len(list.GetSandboxes()) != 0 || len(pages.pagesByToken) != 0 {
+		t.Fatalf("ambiguous inventory: list=%v, error=%v, unread pages=%d", list, err, len(pages.pagesByToken))
+	}
+}
+
+func TestInventoryIgnoresNonCanonicalActorNames(t *testing.T) {
+	adapter, fake, request := newTestWorkspace(t)
+	if _, err := adapter.CreateSandbox(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+	compact := strings.ReplaceAll(request.SandboxId, "-", "")
+	for _, name := range []string{
+		"nr-invalid-uuid",
+		"other-" + compact + "-runner",
+		"web-" + request.SandboxId + "-runner",
+		"nr-" + compact + "-" + strings.Repeat("x", 27),
+	} {
+		fake.others = append(fake.others, &ate.Actor{
+			Metadata:      &ate.ResourceMetadata{Atespace: adapter.space, Name: name},
+			ActorTemplate: adapter.templateRef(),
+		})
+	}
+	list, err := adapter.ListSandboxes(t.Context(), &pb.ListSandboxesRequest{})
+	if err != nil || len(list.GetSandboxes()) != 1 {
+		t.Fatalf("expected one sandbox: list=%v, error=%v", list, err)
+	}
+	sandbox := list.Sandboxes[0]
+	if sandbox.SandboxId != request.SandboxId || sandbox.Labels["runner_id"] != "runner" {
+		t.Fatalf("unexpected sandbox identity: %v", sandbox)
+	}
+}
